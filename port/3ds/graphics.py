@@ -194,8 +194,10 @@ static iBool activeClip_("""),
         setFlags_Widget(navBar, hidden_WidgetFlag | collapse_WidgetFlag, iFalse);
         setVisualOffset_Widget(navBar, 0, 0, 0);
     }"""),
-        ("        setFlags_Widget(bottomBar, hidden_WidgetFlag, iFalse);",
-         "        setFlags_Widget(bottomBar, hidden_WidgetFlag | collapse_WidgetFlag, iFalse);"),
+        ("    if (bottomBar) {\n        setFlags_Widget(bottomBar, hidden_WidgetFlag, iFalse);\n        setVisualOffset_Widget(bottomBar, 0, 0, 0);",
+         """    if (bottomBar) {
+        setFlags_Widget(bottomBar, hidden_WidgetFlag | collapse_WidgetFlag, iFalse);
+        setVisualOffset_Widget(bottomBar, 0, 0, 0);"""),
     ])
     edit(root / "app/src/ui/widget.c", [
         # Avoid speculative opaque-region culling for this unusual layout;
