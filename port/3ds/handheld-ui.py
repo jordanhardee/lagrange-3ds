@@ -206,8 +206,8 @@ def app(root):
     s = s.replace(old, "        top = top_Rect(safeRect);")
     sidebar.write_text(s)
 
-    # Upstream SDL maps the physical Nintendo A/B/X/Y buttons to
-    # SOUTH/EAST/WEST/NORTH respectively. Preserve configurable actions.
+    # SDL3 positional database maps Nintendo A/B/X/Y to EAST/SOUTH/NORTH/WEST.
+    # native-ui.py additionally normalizes against actual raw HID bindings.
     edit(root / "app/src/ui/gamepad.c", [
         ("""    SDL_GAMEPAD_BUTTON_SOUTH,
     SDL_GAMEPAD_BUTTON_WEST,
@@ -217,14 +217,14 @@ def app(root):
     SDL_GAMEPAD_BUTTON_BACK,
     SDL_GAMEPAD_BUTTON_EAST | triggerMod_Gamepad,
     SDL_GAMEPAD_BUTTON_NORTH,""",
-         """    SDL_GAMEPAD_BUTTON_SOUTH,
-    SDL_GAMEPAD_BUTTON_NORTH,
-    SDL_GAMEPAD_BUTTON_EAST,
+         """    SDL_GAMEPAD_BUTTON_EAST,
+    SDL_GAMEPAD_BUTTON_WEST,
+    SDL_GAMEPAD_BUTTON_SOUTH,
     SDL_GAMEPAD_BUTTON_START,
-    SDL_GAMEPAD_BUTTON_NORTH | triggerMod_Gamepad,
+    SDL_GAMEPAD_BUTTON_WEST | triggerMod_Gamepad,
     SDL_GAMEPAD_BUTTON_BACK,
-    SDL_GAMEPAD_BUTTON_EAST | triggerMod_Gamepad,
-    SDL_GAMEPAD_BUTTON_WEST,"""),
+    SDL_GAMEPAD_BUTTON_SOUTH | triggerMod_Gamepad,
+    SDL_GAMEPAD_BUTTON_NORTH,"""),
         ("    iBool    rightTrigger;",
          "    iBool    rightTrigger;\n    iBool    panelFocus;"),
         ("    d->rightTrigger   = iFalse;",

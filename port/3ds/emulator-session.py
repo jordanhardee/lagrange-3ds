@@ -223,7 +223,7 @@ def finish_keyboard(box, top, main_window, submit, address=""):
     # Require the corresponding guest result and resume before proceeding.
     path = DATA / "debug.log"
     expected_guest = "LAGRANGE_3DS_SWKBD_CONFIRM" if submit else "LAGRANGE_3DS_SWKBD_CANCEL"
-    expected_launches = 2 if submit else 1
+    expected_launches = 1  # independent scenario, fresh browser process
     def guest_resumed():
         try:
             log = path.read_text(errors="replace")
@@ -265,9 +265,19 @@ def restored_page(top, reference, name):
 
 
 def session():
+    scenario = os.environ["ACCEPTANCE_CASE"]
+    cases = {
+        "menu": ("touch_menu",),
+        "settings": ("settings_panel",),
+        "keyboard": ("keyboard_cancel",),
+        "scroll": ("keyboard_submit", "gemini_tls", "page_render", "circle_pad"),
+        "navigation": ("keyboard_submit", "gemini_tls", "page_render", "dpad_link",
+                       "back", "forward", "history_write"),
+    }
+    if scenario not in cases:
+        raise ValueError(f"Unknown acceptance scenario: {scenario}")
     current = "layout"
-    for stage in ("layout", "touch_menu", "settings_panel", "keyboard_cancel", "keyboard_submit", "gemini_tls", "page_render",
-                  "circle_pad", "dpad_link", "back", "forward", "history_write"):
+    for stage in ("layout", *cases[scenario]):
         record(stage, "pending")
     try:
         time.sleep(4)
@@ -275,127 +285,140 @@ def session():
         top, bottom = locate_screens(initial)
         main_window = focus()
         record(current, "pass", f"top={top}, bottom={bottom}, focus={main_window}")
-        current = "touch_menu"
         bottom_rect = (bottom[0], bottom[1], bottom[0] + 320, bottom[1] + 240)
-        # Menu icon is the last bottom toolbar button. Opening it must
-        # alter the touchscreen but not cover or move the upper document.
-        menu_before = guest_count("UI_MENU_OPEN")
-        click(bottom[0] + 288, bottom[1] + 225)
-        def menu_visible():
-            shot = screenshot("01-menu")
-            return shot if (guest_count("UI_MENU_OPEN") > menu_before and
-                            difference(initial.crop(bottom_rect), shot.crop(bottom_rect)) > 0.02) else None
-        try:
-            menu = wait_for(menu_visible, "Touch did not open bottom menu", 5)
-        except AssertionError:
-            # Older Qt builds can miss the first click while regaining window focus.
+        if scenario == "menu":
+            current = "touch_menu"
+            bottom_rect = (bottom[0], bottom[1], bottom[0] + 320, bottom[1] + 240)
+            # Menu icon is the last bottom toolbar button. Opening it must
+            # alter the touchscreen but not cover or move the upper document.
+            menu_before = guest_count("UI_MENU_OPEN")
             click(bottom[0] + 288, bottom[1] + 225)
-            menu = wait_for(menu_visible, "Touch did not open bottom menu after retry", 10)
-        if difference(initial.crop(top), menu.crop(top)) > 0.025:
-            raise AssertionError("Menu obscured upper document")
-        press("s")
-        wait_for(lambda: difference(screenshot("01-menu-closed").crop(bottom_rect),
-                                    initial.crop(bottom_rect)) < 0.025,
-                 "Physical B did not close menu", 15)
-        record(current, "pass", "Touch opened menu on lower LCD only; B dismissed it")
-
-        current = "settings_panel"
-        # Use the controller to open the actual Settings item; verify that
-        # menu focus is independent of mouse position and the upper LCD
-        # stays unchanged through the resulting settings sheet.
-        focus_before = guest_count("UI_SETTINGS_FOCUS")
-        settings_before = guest_count("UI_SETTINGS_OPEN")
-        menu_before = guest_count("UI_MENU_OPEN")
-        click(bottom[0] + 288, bottom[1] + 225)
-        wait_for(lambda: guest_count("UI_MENU_OPEN") > menu_before, "Menu did not reopen", 10)
-        for _ in range(16):
-            if guest_count("UI_SETTINGS_FOCUS") > focus_before:
-                break
-            press("g", 0.2)
-            time.sleep(0.25)
-        wait_for(lambda: guest_count("UI_SETTINGS_FOCUS") > focus_before,
-                 "D-pad did not focus Settings", 5)
-        press("a", 0.25)
-        wait_for(lambda: guest_count("UI_SETTINGS_OPEN") > settings_before,
-                 "A did not open Settings", 12)
-        settings = screenshot("01-settings")
-        if difference(initial.crop(top), settings.crop(top)) > 0.025:
-            raise AssertionError("Settings obscured upper document")
-        press("s", 0.25)
-        wait_for(lambda: difference(screenshot("01-settings-closed").crop(bottom_rect),
-                                    initial.crop(bottom_rect)) < 0.035,
-                 "Physical B did not close Settings", 15)
-        record(current, "pass", "D-pad and A opened Settings within touchscreen; B dismissed it")
-
-        current = "keyboard_cancel"
-        box = open_keyboard(top, bottom, "02-keyboard-cancel")
-        type_address(box, BASE + "/cancelled", "02-keyboard-cancel-typed")
-        finish_keyboard(box, top, main_window, False)
-        time.sleep(1)
-        if requests:
-            raise AssertionError("Cancelled address unexpectedly reached the Gemini fixture")
-        record(current, "pass", "Keyboard closed; fixture received no request")
-
-        current = "keyboard_submit"
-        box = open_keyboard(top, bottom, "03-keyboard-open")
-        type_address(box, BASE + "/start", "03-keyboard-address")
-        finish_keyboard(box, top, main_window, True, BASE + "/start")
-        record(current, "pass", "Address submitted through the native software keyboard")
-
-        current = "gemini_tls"
-        wait_for(lambda: requested("/start"), "Fixture received no successful /start Gemini request", 25)
-        record(current, "pass", "Runner-local TLS server received exact URL and sent status 20")
-
-        current = "page_render"
-        alpha = changed_page(top, initial.crop(top), "04-alpha")
-        record(current, "pass", "Upper framebuffer changed after successful Gemini response; inspect screenshot for text")
-
-        current = "dpad_link"
-        # Verify actual guest selection separately from a page request.
-        selected = guest_count("PAD_LINK_SELECT 1 ")
-        press("g", 0.25)
-        wait_for(lambda: guest_count("PAD_LINK_SELECT 1 ") > selected,
-                 "D-pad Down did not select a visible link", 10)
-        screenshot("07-link-selected")
-        opened = guest_count("PAD_LINK_OPEN ")
-        press("a", 0.25)
-        wait_for(lambda: guest_count("PAD_LINK_OPEN ") > opened,
-                 "A did not activate selected link", 10)
-        wait_for(lambda: requested("/second"), "Selected link did not request second page", 25)
-        bravo = changed_page(top, alpha, "08-bravo")
-        record(current, "pass", "Controller selected and opened the fixture's relative link")
-
-        current = "back"
-        press("s", 0.25)  # physical B
-        restored_page(top, alpha, "09-back")
-        record(current, "pass", "Physical B restored first page")
-
-        current = "circle_pad"
-        # Azahar defaults: Arrow keys = Circle Pad, T/G/F/H = D-pad.
-        started = guest_count("PAD_AXIS 1 ")
-        press("Down", 1.8)
-        wait_for(lambda: guest_count("PAD_AXIS 1 ") > started, "Circle Pad axis not received by guest", 10)
-        scrolled = changed_page(top, alpha, "05-scrolled")
-        press("Up", 3.0)
-        restored_page(top, alpha, "06-scroll-restored")
-        record(current, "pass", f"Scroll moved {difference(alpha, scrolled):.1%} of upper-screen pixels and returned")
-
-        current = "forward"
-        click(bottom[0] + 96, bottom[1] + 218)
-        restored_page(top, bravo, "10-forward")
-        record(current, "pass", "Touchscreen forward arrow restored second page")
-
-        current = "history_write"
-        history = DATA / "visited.lst"
-        def history_saved():
+            def menu_visible():
+                shot = screenshot("01-menu")
+                return shot if (guest_count("UI_MENU_OPEN") > menu_before and
+                                difference(initial.crop(bottom_rect), shot.crop(bottom_rect)) > 0.02) else None
             try:
-                text = history.read_text()
-                return text if BASE + "/start" in text and BASE + "/second" in text else None
-            except (OSError, UnicodeError):
-                return None
-        saved = wait_for(history_saved, "Both fixture URLs not found in visited.lst", 45)
-        (OUT / "visited-fixture.lst").write_text(saved)
-        record(current, "pass", "Both URLs saved by browser to virtual SD; relaunch verification is separate")
+                menu = wait_for(menu_visible, "Touch did not open bottom menu", 5)
+            except AssertionError:
+                # Older Qt builds can miss the first click while regaining window focus.
+                click(bottom[0] + 288, bottom[1] + 225)
+                menu = wait_for(menu_visible, "Touch did not open bottom menu after retry", 10)
+            if difference(initial.crop(top), menu.crop(top)) > 0.025:
+                raise AssertionError("Menu obscured upper document")
+            closed = guest_count("UI_MENU_CLOSED")
+            press("s", 0.35)
+            wait_for(lambda: guest_count("UI_MENU_CLOSED") > closed,
+                     "Physical B did not close menu", 15)
+            screenshot("01-menu-closed")
+            record(current, "pass", "Touch opened menu on lower LCD only; B dismissed it")
+
+        elif scenario == "settings":
+            current = "settings_panel"
+            # Use the controller to open the actual Settings item; verify that
+            # menu focus is independent of mouse position and the upper LCD
+            # stays unchanged through the resulting settings sheet.
+            focus_before = guest_count("UI_SETTINGS_FOCUS")
+            settings_before = guest_count("UI_SETTINGS_SHOWN")
+            menu_before = guest_count("UI_MENU_OPEN")
+            click(bottom[0] + 288, bottom[1] + 225)
+            try:
+                wait_for(lambda: guest_count("UI_MENU_OPEN") > menu_before, "Menu did not open", 5)
+            except AssertionError:
+                click(bottom[0] + 288, bottom[1] + 225)
+                wait_for(lambda: guest_count("UI_MENU_OPEN") > menu_before, "Menu did not open after retry", 10)
+            for _ in range(16):
+                if guest_count("UI_SETTINGS_FOCUS") > focus_before:
+                    break
+                press("g", 0.2)
+                time.sleep(0.25)
+            wait_for(lambda: guest_count("UI_SETTINGS_FOCUS") > focus_before,
+                     "D-pad did not focus Settings", 5)
+            press("a", 0.25)
+            wait_for(lambda: guest_count("UI_SETTINGS_SHOWN") > settings_before,
+                     "A did not open Settings", 12)
+            settings = screenshot("01-settings")
+            if difference(initial.crop(top), settings.crop(top)) > 0.025:
+                raise AssertionError("Settings obscured upper document")
+            closed = guest_count("UI_SETTINGS_CLOSED")
+            press("s", 0.35)
+            wait_for(lambda: guest_count("UI_SETTINGS_CLOSED") > closed,
+                     "Physical B did not close Settings", 15)
+            screenshot("01-settings-closed")
+            record(current, "pass", "D-pad and A opened Settings within touchscreen; B dismissed it")
+
+        elif scenario == "keyboard":
+            current = "keyboard_cancel"
+            box = open_keyboard(top, bottom, "02-keyboard-cancel")
+            type_address(box, BASE + "/cancelled", "02-keyboard-cancel-typed")
+            finish_keyboard(box, top, main_window, False)
+            time.sleep(1)
+            if requests:
+                raise AssertionError("Cancelled address unexpectedly reached the Gemini fixture")
+            record(current, "pass", "Keyboard closed; fixture received no request")
+
+        else:
+            current = "keyboard_submit"
+            box = open_keyboard(top, bottom, "03-keyboard-open")
+            type_address(box, BASE + "/start", "03-keyboard-address")
+            finish_keyboard(box, top, main_window, True, BASE + "/start")
+            record(current, "pass", "Address submitted through the native software keyboard")
+
+            current = "gemini_tls"
+            wait_for(lambda: requested("/start"), "Fixture received no successful /start Gemini request", 25)
+            record(current, "pass", "Runner-local TLS server received exact URL and sent status 20")
+
+            current = "page_render"
+            alpha = changed_page(top, initial.crop(top), "04-alpha")
+            record(current, "pass", "Upper framebuffer changed after successful Gemini response; inspect screenshot for text")
+
+            if scenario == "scroll":
+                current = "circle_pad"
+                # Azahar defaults: Arrow keys = Circle Pad, T/G/F/H = D-pad.
+                started = guest_count("PAD_AXIS 1 ")
+                press("Down", 1.8)
+                wait_for(lambda: guest_count("PAD_AXIS 1 ") > started, "Circle Pad axis not received by guest", 10)
+                scrolled = changed_page(top, alpha, "05-scrolled")
+                press("Up", 3.0)
+                restored_page(top, alpha, "06-scroll-restored")
+                record(current, "pass", f"Scroll moved {difference(alpha, scrolled):.1%} of upper-screen pixels and returned")
+
+            else:
+                current = "dpad_link"
+                # Verify actual guest selection separately from a page request.
+                selected = guest_count("PAD_LINK_SELECT 1 ")
+                press("g", 0.25)
+                wait_for(lambda: guest_count("PAD_LINK_SELECT 1 ") > selected,
+                         "D-pad Down did not select a visible link", 10)
+                screenshot("07-link-selected")
+                opened = guest_count("PAD_LINK_OPEN ")
+                press("a", 0.25)
+                wait_for(lambda: guest_count("PAD_LINK_OPEN ") > opened,
+                         "A did not activate selected link", 10)
+                wait_for(lambda: requested("/second"), "Selected link did not request second page", 25)
+                bravo = changed_page(top, alpha, "08-bravo")
+                record(current, "pass", "Controller selected and opened the fixture's relative link")
+
+                current = "back"
+                press("s", 0.25)  # physical B
+                restored_page(top, alpha, "09-back")
+                record(current, "pass", "Physical B restored first page")
+
+                current = "forward"
+                click(bottom[0] + 96, bottom[1] + 218)
+                restored_page(top, bravo, "10-forward")
+                record(current, "pass", "Touchscreen forward arrow restored second page")
+
+                current = "history_write"
+                history = DATA / "visited.lst"
+                def history_saved():
+                    try:
+                        text = history.read_text()
+                        return text if BASE + "/start" in text and BASE + "/second" in text else None
+                    except (OSError, UnicodeError):
+                        return None
+                saved = wait_for(history_saved, "Both fixture URLs not found in visited.lst", 45)
+                (OUT / "visited-fixture.lst").write_text(saved)
+                record(current, "pass", "Both URLs saved by browser to virtual SD; relaunch verification is separate")
     except Exception as exc:
         record(current, "fail", str(exc))
         screenshot("99-failure")

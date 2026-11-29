@@ -924,7 +924,7 @@ jobs:
     name: Azahar ${{ matrix.version }} ${{ matrix.graphics }} browser and keyboard acceptance
     needs: probe
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -1037,6 +1037,18 @@ jobs:
             OUT="$OUT/keyboard-probe" \
             /usr/bin/python3 "$GITHUB_WORKSPACE/port/3ds/keyboard-probe-host.py" \
             || echo "::warning::Independent keyboard probe did not pass; inspect its evidence"
+          report_root="$OUT"
+          config_root="$XDG_CONFIG_HOME"
+          data_root="$XDG_DATA_HOME"
+          cache_root="$XDG_CACHE_HOME"
+          run_case() (
+          export ACCEPTANCE_CASE="$1"
+          export OUT="$report_root/$1"
+          export XDG_CONFIG_HOME="$config_root-$1"
+          export XDG_DATA_HOME="$data_root-$1"
+          export XDG_CACHE_HOME="$cache_root-$1"
+          mkdir -p "$OUT" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
+          cp -a "$config_root/." "$XDG_CONFIG_HOME/"
           if test "$LAGRANGE_GRAPHICS_MODE" = gpu; then
             mkdir -p "$XDG_DATA_HOME/azahar-emu/sdmc/3ds/lagrange"
             touch "$XDG_DATA_HOME/azahar-emu/sdmc/3ds/lagrange/gpu-present.enable"
@@ -1098,14 +1110,32 @@ jobs:
                 # Falling back to the CPU is allowed for users, but not a GPU test pass.
                 grep -q GPU_PRESENTER_READY "$XDG_DATA_HOME/azahar-emu/sdmc/3ds/lagrange/debug.log"
               fi
-              /usr/bin/python3 "$GITHUB_WORKSPACE/port/3ds/emulator-session.py" "$pid"
-              test "$graphics_status" -eq 0
+              /usr/bin/python3 "$GITHUB_WORKSPACE/port/3ds/emulator-session.py" "$pid" || exit $?
+              if grep -Eq 'PAINT_TARGET_FAILED|GLYPH_.*FAILED|GLYPH_UPLOAD_OOM|VISBUF_ALLOC_FAILED|PAD_FACE_UNMAPPED' "$XDG_DATA_HOME/azahar-emu/sdmc/3ds/lagrange/debug.log"; then
+                echo "::error::Guest graphics or input mapping error during $ACCEPTANCE_CASE"
+                exit 1
+              fi
               exit 0
             fi
             sleep 1
           done
           echo "::error::No guest first-frame marker; inspect emulator logs and screenshot before attributing failure to Lagrange"
           exit 1
+          )
+          # All scenarios are required. A failure in one must not mask another.
+          result=0
+          for scenario in menu settings keyboard scroll navigation; do
+            echo "::group::Acceptance: $scenario"
+            set +e
+            run_case "$scenario"
+            rc=$?
+            set -e
+            printf '%s %s\n' "$scenario" "$rc" | tee -a "$report_root/scenarios.txt"
+            if test "$rc" -ne 0; then result=1; fi
+            echo "::endgroup::"
+          done
+          test "$graphics_status" -eq 0 || result=1
+          exit "$result"
           SCRIPT
       - name: Upload emulator evidence
         if: always()

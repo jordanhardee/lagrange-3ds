@@ -71,8 +71,21 @@ iRect safeRect_Root(const iRoot *d) {"""),
     setFixedSize_Widget(w, init_I2(area.size.x, bottom_Rect(area) - d->midSheetTop));
     setPos_Widget(w, init_I2(area.pos.x, d->midSheetTop));"""),
     ])
+    edit(root / "app/src/ui/prefsdialog.c", [
+        ('#include "prefsdialog.h"', '#include "prefsdialog.h"\nextern void lagrange_3ds_debug(const char *, unsigned, unsigned, unsigned);'),
+        ("    iWidget *dlg = makePreferences_Widget();",
+         """    iWidget *dlg = makePreferences_Widget();
+    lagrange_3ds_debug("UI_SETTINGS_SHOWN", (unsigned)left_Rect(bounds_Widget(dlg)),
+                       (unsigned)top_Rect(bounds_Widget(dlg)), (unsigned)height_Widget(dlg));"""),
+        ('        setupSheetTransition_Mobile(d, dialogTransitionDir_Widget(d));',
+         '''        lagrange_3ds_debug("UI_SETTINGS_CLOSED", 0, 0, 0);
+        setupSheetTransition_Mobile(d, dialogTransitionDir_Widget(d));'''),
+    ])
     edit(root / "app/src/ui/menu.c", [
         ('#include "menu.h"', '#include "menu.h"\nextern void lagrange_3ds_debug(const char *, unsigned, unsigned, unsigned);'),
+        ("        notify_Widget(d, \"menu.closed\");",
+         """        lagrange_3ds_debug("UI_MENU_CLOSED", 0, 0, 0);
+        notify_Widget(d, "menu.closed");"""),
         ("    const iRect rootRect        = rect_Root(d->root);",
          "    const iRect rootRect        = panelRect_3ds_Root(d->root);"),
         ("            setFixedSize_Widget(d, init_I2(iMin(rootSize.x, rootSize.y), -1));",
@@ -314,6 +327,32 @@ static void swipeVertically"""),
 #include "sidebarwidget.h"
 #include "listwidget.h"
 extern void lagrange_3ds_debug(const char *, unsigned, unsigned, unsigned);"""),
+        ("    SDL_Gamepad *ctl;",
+         """    SDL_Gamepad *ctl;
+    SDL_GamepadButton physicalFace[4]; /* indexed by SDL face position */"""),
+        ("    d->ctl      = SDL_OpenGamepad(instanceId);",
+         """    d->ctl      = SDL_OpenGamepad(instanceId);
+    for (int n = 0; n < 4; ++n) d->physicalFace[n] = SDL_GAMEPAD_BUTTON_INVALID;
+    if (d->ctl) {
+        int count = 0;
+        SDL_GamepadBinding **bindings = SDL_GetGamepadBindings(d->ctl, &count);
+        for (int n = 0; bindings && n < count; ++n) {
+            const SDL_GamepadBinding *b = bindings[n];
+            if (b->input_type == SDL_GAMEPAD_BINDTYPE_BUTTON &&
+                b->output_type == SDL_GAMEPAD_BINDTYPE_BUTTON &&
+                (b->input.button == 0 || b->input.button == 1 ||
+                 b->input.button == 10 || b->input.button == 11)) {
+                lagrange_3ds_debug("PAD_FACE_MAPPING raw/SDL", b->input.button, b->output.button, 0);
+                if (b->output.button >= SDL_GAMEPAD_BUTTON_SOUTH &&
+                    b->output.button <= SDL_GAMEPAD_BUTTON_NORTH) {
+                    d->physicalFace[b->output.button] = b->input.button == 0 ? SDL_GAMEPAD_BUTTON_EAST :
+                        b->input.button == 1 ? SDL_GAMEPAD_BUTTON_SOUTH :
+                        b->input.button == 10 ? SDL_GAMEPAD_BUTTON_NORTH : SDL_GAMEPAD_BUTTON_WEST;
+                }
+            }
+        }
+        SDL_free(bindings);
+    }"""),
         ("static void ticker_Gamepad_(void *context) {",
          """/* The root's generic focusRoot includes unrelated document controls.
    Determine the active lower-screen overlay from its actual visible widgets. */
@@ -411,7 +450,8 @@ static void ticker_Gamepad_(void *context) {"""),
         /* Focus changes must not move a mouse pointer. */"""),
         ("    switch (event->type) {\n        case SDL_EVENT_GAMEPAD_AXIS_MOTION: {",
          """    /* Native handheld interaction. SDL exposes the physical buttons as
-       SOUTH=A, EAST=B, WEST=X, NORTH=Y. Never synthesize mouse clicks. */
+       EAST=A, SOUTH=B, NORTH=X, WEST=Y. SDL3 uses positions, not labels.
+       Never synthesize mouse clicks. */
     if (event->type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
         if (event->gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY) {
             const float n = event->gaxis.value / (float)SDL_JOYSTICK_AXIS_MAX;
@@ -428,12 +468,21 @@ static void ticker_Gamepad_(void *context) {"""),
     if (event->type == SDL_EVENT_GAMEPAD_BUTTON_UP) return iTrue;
     if (event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
         iRoot *root = root_Gamepad_(d);
-        const int button = event->gbutton.button;
+        const int rawButton = event->gbutton.button;
+        int button = rawButton;
+        if (rawButton >= SDL_GAMEPAD_BUTTON_SOUTH && rawButton <= SDL_GAMEPAD_BUTTON_NORTH) {
+            button = d->physicalFace[rawButton];
+            if (button == SDL_GAMEPAD_BUTTON_INVALID) {
+                lagrange_3ds_debug("PAD_FACE_UNMAPPED", rawButton, 0, 0);
+                return iTrue;
+            }
+        }
         iWidget *overlay = overlay_3ds_(root);
         iWidget *scope = controlScope_3ds_(root);
         iWidget *focused = focus_Widget();
         const iBool panel = overlay != NULL || d->panelFocus;
         lagrange_3ds_debug("PAD_BUTTON", (unsigned)button, panel, isInputFocused_());
+        lagrange_3ds_debug("PAD_BUTTON_RAW", (unsigned)rawButton, (unsigned)button, 0);
         const iBool dir = button == SDL_GAMEPAD_BUTTON_DPAD_UP ||
                           button == SDL_GAMEPAD_BUTTON_DPAD_DOWN ||
                           button == SDL_GAMEPAD_BUTTON_DPAD_LEFT ||
@@ -447,20 +496,23 @@ static void ticker_Gamepad_(void *context) {"""),
             }
             else setFocus_Widget(NULL);
         }
-        else if (button == SDL_GAMEPAD_BUTTON_EAST) {
+        else if (button == SDL_GAMEPAD_BUTTON_SOUTH) {
             if (overlay && (!cmp_String(id_Widget(overlay), "sidebar") ||
                             !cmp_String(id_Widget(overlay), "sidebar2"))) {
                 postCommand_Widget(overlay, "sidebar.toggle noanim:1");
+            }
+            else if (overlay && !cmp_String(id_Widget(overlay), "prefs")) {
+                emulateKeyPress_Window(d->window, SDLK_ESCAPE, 0);
             }
             else if (overlay || isInputFocused_()) emulateKeyPress_Window(d->window, SDLK_ESCAPE, 0);
             else if (d->panelFocus) { d->panelFocus = iFalse; setFocus_Widget(NULL); }
             else postCommand_Root(root, "navigate.back");
         }
-        else if (button == SDL_GAMEPAD_BUTTON_WEST) {
+        else if (button == SDL_GAMEPAD_BUTTON_NORTH) {
             d->panelFocus = iFalse;
             postCommand_Root(root, "navigate.focus");
         }
-        else if (button == SDL_GAMEPAD_BUTTON_START || button == SDL_GAMEPAD_BUTTON_NORTH) {
+        else if (button == SDL_GAMEPAD_BUTTON_START || button == SDL_GAMEPAD_BUTTON_WEST) {
             iWidget *menu = findChild_Widget(root->widget, "toolbar.navmenu");
             if (menu && isVisible_Widget(menu)) postCommand_Widget(menu, "trigger");
         }
@@ -491,7 +543,7 @@ static void ticker_Gamepad_(void *context) {"""),
                 else emulateKeyPress_Window(d->window, key, 0);
             }
         }
-        else if (button == SDL_GAMEPAD_BUTTON_SOUTH) {
+        else if (button == SDL_GAMEPAD_BUTTON_EAST) {
             if (!panel && !isInputFocused_()) openSelectedLink_3ds_DocumentWidget(document_Root(root));
             else if (within_3ds_(focused, scope)) {
                 if (isInstance_Object(focused, &Class_LabelWidget)) postCommand_Widget(focused, "trigger");
