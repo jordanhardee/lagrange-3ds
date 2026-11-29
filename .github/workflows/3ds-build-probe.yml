@@ -37,9 +37,68 @@ jobs:
           git submodule update --init lib/the_Foundation
           git config --global --add safe.directory "$GITHUB_WORKSPACE/lib/the_Foundation"
 
+      - name: Fingerprint dependency build inputs
+        id: dependency_keys
+        run: |
+          set -euo pipefail
+          export PATH="$DEVKITARM/bin:$DEVKITPRO/tools/bin:$PATH"
+          python3 - <<'PY'
+          import hashlib, os, pathlib, subprocess
+          workflow = pathlib.Path(".github/workflows/3ds-build-probe.yml").read_text()
+          def step(name):
+              marker = "      - name: " + name + "\n"
+              start = workflow.index(marker)
+              end = workflow.find("\n      - ", start + len(marker))
+              return workflow[start:] if end == -1 else workflow[start:end]
+          common = hashlib.sha256()
+          common.update(b"3ds-dependency-cache-v1\0")
+          # Hash the actual job container declaration, not a duplicate version constant.
+          common.update(next(line for line in workflow.splitlines() if line.strip().startswith("container:")).encode() + b"\0")
+          for command in (["dkp-pacman", "-Q"], ["arm-none-eabi-gcc", "--version"], ["cmake", "--version"], ["uname", "-m"]):
+              common.update(subprocess.check_output(command) + b"\0")
+          common.update(pathlib.Path(os.environ["DEVKITPRO"], "cmake/3DS.cmake").read_bytes())
+          common.update(step("Fingerprint dependency build inputs").encode())
+          names = {
+              "sdl": "Build SDL3 for ARM (pinned upstream revision)",
+              "unistring": "Cross-compile GNU libunistring",
+              "pcre2": "Cross-compile PCRE2",
+              "openssl": "Cross-compile OpenSSL 3.5 LTS",
+          }
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              for dep, name in names.items():
+                  digest = common.copy()
+                  digest.update(step(name).encode())
+                  if dep == "sdl":
+                      for patch in ("handheld-ui.py", "runtime.py", "graphics.py"):
+                          digest.update(pathlib.Path("port/3ds", patch).read_bytes())
+                  print(f"{dep}={digest.hexdigest()}", file=output)
+          PY
+
+      - name: Restore compiled sdl dependency
+        id: binary_sdl
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/lagrange-dep-cache/sdl
+          key: 3ds-dep-sdl-${{ steps.dependency_keys.outputs.sdl }}
+
       - name: Build SDL3 for ARM (pinned upstream revision)
         run: |
           set -euo pipefail
+          cache="/tmp/lagrange-dep-cache/sdl"
+          prefix="$DEVKITPRO/portlibs/3ds"
+          if [[ "${{ steps.binary_sdl.outputs.cache-hit }}" == true ]]; then
+            echo "Exact compiled dependency cache hit: sdl; skipping compilation"
+            (cd "$cache" && sha256sum --check --quiet SHA256SUMS)
+            test -s "$cache/root$prefix/lib/libSDL3.a"
+            test -s "$cache/root$prefix/include/SDL3/SDL.h"
+            cp -a "$cache/root$prefix/." "$prefix/"
+            cp "$cache/sdl3-dualscreen.patch" port-report/
+            echo "Reused compiled sdl dependency" > port-report/sdl-cache.txt
+            exit 0
+          fi
+          rm -rf "$cache"
+          mkdir -p "$cache/root"
+          echo "Compiled dependency cache miss: sdl"
           git clone --depth 1 --branch release-3.4.20 https://github.com/libsdl-org/SDL.git /tmp/SDL3
           test "$(git -C /tmp/SDL3 rev-parse HEAD)" = f00dc919ca35b9756316e86c4777392de442f9b2
           python3 port/3ds/handheld-ui.py sdl /tmp/SDL3
@@ -52,7 +111,21 @@ jobs:
             -DSDL_TESTS=OFF -DSDL_DISABLE_INSTALL=OFF -DSDL_DISABLE_INSTALL_CPACK=OFF \
             -DCMAKE_INSTALL_PREFIX="$DEVKITPRO/portlibs/3ds"
           cmake --build /tmp/sdl-build --parallel 2
-          cmake --install /tmp/sdl-build
+          DESTDIR="$cache/root" cmake --install /tmp/sdl-build
+          cp -a "$cache/root$prefix/." "$prefix/"
+          test -s "$cache/root$prefix/lib/libSDL3.a"
+          test -s "$cache/root$prefix/include/SDL3/SDL.h"
+          cp "port-report/sdl3-dualscreen.patch" "$cache/"
+          (cd "$cache" && find root -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          test -s "$cache/SHA256SUMS"
+
+      - name: Save compiled sdl dependency
+        if: ${{ success() && steps.binary_sdl.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: /tmp/lagrange-dep-cache/sdl
+          key: 3ds-dep-sdl-${{ steps.dependency_keys.outputs.sdl }}
 
       - name: Compile and package SDL3 smoke test
         id: smoke
@@ -149,9 +222,16 @@ jobs:
           cp /tmp/keyboard-probe-build/keyboard-probe.3dsx port-report/
           dkp-pacman -Q libctru > port-report/keyboard-probe-libctru-version.txt
 
+      - name: Restore compiled unistring dependency
+        id: binary_unistring
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/lagrange-dep-cache/unistring
+          key: 3ds-dep-unistring-${{ steps.dependency_keys.outputs.unistring }}
+
       - name: Restore pinned GNU libunistring source cache
         id: unistring_cache
-        if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.smoke.outcome == 'success' && steps.binary_unistring.outputs.cache-hit != 'true' }}
         uses: actions/cache/restore@v4
         with:
           path: .ci-source-cache/libunistring-1.4.2.tar.xz
@@ -159,7 +239,7 @@ jobs:
 
       - name: Fetch and verify pinned GNU libunistring source
         id: unistring_source
-        if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.smoke.outcome == 'success' && steps.binary_unistring.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
           mkdir -p .ci-source-cache
@@ -198,9 +278,24 @@ jobs:
 
       - name: Cross-compile GNU libunistring
         id: unistring
-        if: ${{ !cancelled() && steps.unistring_source.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.smoke.outcome == 'success' && (steps.binary_unistring.outputs.cache-hit == 'true' || steps.unistring_source.outcome == 'success') }}
         run: |
           set -euo pipefail
+          cache="/tmp/lagrange-dep-cache/unistring"
+          prefix="$DEVKITPRO/portlibs/3ds"
+          if [[ "${{ steps.binary_unistring.outputs.cache-hit }}" == true ]]; then
+            echo "Exact compiled dependency cache hit: unistring; skipping compilation"
+            (cd "$cache" && sha256sum --check --quiet SHA256SUMS)
+            test -s "$cache/root$prefix/lib/libunistring.a"
+            test -s "$cache/root$prefix/include/unistr.h"
+            cp -a "$cache/root$prefix/." "$prefix/"
+            cp "$cache/unistring-architecture.txt" port-report/
+            echo "Reused compiled unistring dependency" > port-report/unistring-cache.txt
+            exit 0
+          fi
+          rm -rf "$cache"
+          mkdir -p "$cache/root"
+          echo "Compiled dependency cache miss: unistring"
           (
             export PATH="$DEVKITARM/bin:$DEVKITPRO/tools/bin:$DEVKITPRO/portlibs/3ds/bin:$PATH"
             prefix="$DEVKITPRO/portlibs/3ds"
@@ -239,7 +334,8 @@ jobs:
             make -C lib unistring/stdint.h
             printf '#pragma once\n#include <stdint.h>\n' > lib/unistring/stdint.h
             make -C lib -j2
-            make -C lib install
+            make -C lib install DESTDIR="$cache/root"
+            cp -a "$cache/root$prefix/." "$prefix/"
             test -s "$prefix/include/unistr.h"
             test -s "$prefix/lib/libunistring.a"
             # Check that libunistring headers do not change the target ABI.
@@ -253,12 +349,47 @@ jobs:
             "$CC" $CFLAGS $CPPFLAGS -c /tmp/lagrange-deps/unistring-types.c -o /tmp/lagrange-deps/unistring-types.o
             arm-none-eabi-objdump -f "$prefix/lib/libunistring.a" > "$GITHUB_WORKSPACE/port-report/unistring-architecture.txt"
           ) 2>&1 | tee port-report/unistring-build.log
+          test -s "$cache/root$prefix/lib/libunistring.a"
+          test -s "$cache/root$prefix/include/unistr.h"
+          cp "port-report/unistring-architecture.txt" "$cache/"
+          (cd "$cache" && find root -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          test -s "$cache/SHA256SUMS"
+
+      - name: Save compiled unistring dependency
+        if: ${{ success() && steps.binary_unistring.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: /tmp/lagrange-dep-cache/unistring
+          key: 3ds-dep-unistring-${{ steps.dependency_keys.outputs.unistring }}
+
+      - name: Restore compiled pcre2 dependency
+        id: binary_pcre2
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/lagrange-dep-cache/pcre2
+          key: 3ds-dep-pcre2-${{ steps.dependency_keys.outputs.pcre2 }}
 
       - name: Cross-compile PCRE2
         id: pcre2
         if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
         run: |
           set -euo pipefail
+          cache="/tmp/lagrange-dep-cache/pcre2"
+          prefix="$DEVKITPRO/portlibs/3ds"
+          if [[ "${{ steps.binary_pcre2.outputs.cache-hit }}" == true ]]; then
+            echo "Exact compiled dependency cache hit: pcre2; skipping compilation"
+            (cd "$cache" && sha256sum --check --quiet SHA256SUMS)
+            test -s "$cache/root$prefix/lib/libpcre2-8.a"
+            test -s "$cache/root$prefix/include/pcre2.h"
+            cp -a "$cache/root$prefix/." "$prefix/"
+            cp "$cache/pcre2-architecture.txt" port-report/
+            echo "Reused compiled pcre2 dependency" > port-report/pcre2-cache.txt
+            exit 0
+          fi
+          rm -rf "$cache"
+          mkdir -p "$cache/root"
+          echo "Compiled dependency cache miss: pcre2"
           (
             export PATH="$DEVKITARM/bin:$DEVKITPRO/tools/bin:$DEVKITPRO/portlibs/3ds/bin:$PATH"
             prefix="$DEVKITPRO/portlibs/3ds"
@@ -286,16 +417,53 @@ jobs:
               -DPCRE2_SUPPORT_UNICODE=ON -DPCRE2_SUPPORT_JIT=OFF \
               -DPCRE2_BUILD_PCRE2GREP=OFF -DPCRE2_BUILD_TESTS=OFF
             cmake --build pcre2-build --parallel 2
-            cmake --install pcre2-build
+            DESTDIR="$cache/root" cmake --install pcre2-build
+            cp -a "$cache/root$prefix/." "$prefix/"
             "$prefix/bin/arm-none-eabi-pkg-config" --modversion libpcre2-8
             arm-none-eabi-objdump -f "$prefix/lib/libpcre2-8.a" > "$GITHUB_WORKSPACE/port-report/pcre2-architecture.txt"
           ) 2>&1 | tee port-report/pcre2-build.log
+          test -s "$cache/root$prefix/lib/libpcre2-8.a"
+          test -s "$cache/root$prefix/include/pcre2.h"
+          cp "port-report/pcre2-architecture.txt" "$cache/"
+          (cd "$cache" && find root -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          test -s "$cache/SHA256SUMS"
+
+      - name: Save compiled pcre2 dependency
+        if: ${{ success() && steps.binary_pcre2.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: /tmp/lagrange-dep-cache/pcre2
+          key: 3ds-dep-pcre2-${{ steps.dependency_keys.outputs.pcre2 }}
+
+      - name: Restore compiled openssl dependency
+        id: binary_openssl
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/lagrange-dep-cache/openssl
+          key: 3ds-dep-openssl-${{ steps.dependency_keys.outputs.openssl }}
 
       - name: Cross-compile OpenSSL 3.5 LTS
         id: openssl
         if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
         run: |
           set -euo pipefail
+          cache="/tmp/lagrange-dep-cache/openssl"
+          prefix="$DEVKITPRO/portlibs/3ds"
+          if [[ "${{ steps.binary_openssl.outputs.cache-hit }}" == true ]]; then
+            echo "Exact compiled dependency cache hit: openssl; skipping compilation"
+            (cd "$cache" && sha256sum --check --quiet SHA256SUMS)
+            test -s "$cache/root$prefix/lib/libcrypto.a"
+            test -s "$cache/root$prefix/lib/libssl.a"
+            test -s "$cache/root$prefix/include/openssl/ssl.h"
+            cp -a "$cache/root$prefix/." "$prefix/"
+            cp "$cache/openssl-architecture.txt" port-report/
+            echo "Reused compiled openssl dependency" > port-report/openssl-cache.txt
+            exit 0
+          fi
+          rm -rf "$cache"
+          mkdir -p "$cache/root"
+          echo "Compiled dependency cache miss: openssl"
           (
             export PATH="$DEVKITARM/bin:$DEVKITPRO/tools/bin:$DEVKITPRO/portlibs/3ds/bin:$PATH"
             prefix="$DEVKITPRO/portlibs/3ds"
@@ -456,10 +624,25 @@ jobs:
             # Keep compiling independent objects after errors to collect more diagnostics.
             # make still returns failure, so incomplete libraries are never installed.
             make -k -j2 build_libs
-            make install_dev
+            make install_dev DESTDIR="$cache/root"
+            cp -a "$cache/root$prefix/." "$prefix/"
             "$prefix/bin/arm-none-eabi-pkg-config" --modversion openssl
             arm-none-eabi-objdump -f "$prefix/lib/libcrypto.a" > "$GITHUB_WORKSPACE/port-report/openssl-architecture.txt"
           ) 2>&1 | tee port-report/openssl-build.log
+          test -s "$cache/root$prefix/lib/libcrypto.a"
+          test -s "$cache/root$prefix/lib/libssl.a"
+          test -s "$cache/root$prefix/include/openssl/ssl.h"
+          cp "port-report/openssl-architecture.txt" "$cache/"
+          (cd "$cache" && find root -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          test -s "$cache/SHA256SUMS"
+
+      - name: Save compiled openssl dependency
+        if: ${{ success() && steps.binary_openssl.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: /tmp/lagrange-dep-cache/openssl
+          key: 3ds-dep-openssl-${{ steps.dependency_keys.outputs.openssl }}
 
       - name: Link OpenSSL RNG and TLS probe for Nintendo 3DS
         if: ${{ !cancelled() && steps.openssl.outcome == 'success' }}
