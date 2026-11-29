@@ -130,6 +130,13 @@ def locate_screens(img):
     raise AssertionError("Could not locate native-size dual screens; inspect 01-startup.png")
 
 
+def guest_count(marker):
+    try:
+        return sum(marker in line for line in (DATA / "debug.log").read_text().splitlines())
+    except OSError:
+        return 0
+
+
 def focus():
     return run("xdotool", "getwindowfocus")
 
@@ -259,7 +266,7 @@ def restored_page(top, reference, name):
 
 def session():
     current = "layout"
-    for stage in ("layout", "touch_menu", "keyboard_cancel", "keyboard_submit", "gemini_tls", "page_render",
+    for stage in ("layout", "touch_menu", "settings_panel", "keyboard_cancel", "keyboard_submit", "gemini_tls", "page_render",
                   "circle_pad", "dpad_link", "back", "forward", "history_write"):
         record(stage, "pending")
     try:
@@ -272,11 +279,18 @@ def session():
         bottom_rect = (bottom[0], bottom[1], bottom[0] + 320, bottom[1] + 240)
         # Menu icon is the last bottom toolbar button. Opening it must
         # alter the touchscreen but not cover or move the upper document.
+        menu_before = guest_count("UI_MENU_OPEN")
         click(bottom[0] + 288, bottom[1] + 225)
         def menu_visible():
             shot = screenshot("01-menu")
-            return shot if difference(initial.crop(bottom_rect), shot.crop(bottom_rect)) > 0.02 else None
-        menu = wait_for(menu_visible, "Touch did not open bottom menu", 15)
+            return shot if (guest_count("UI_MENU_OPEN") > menu_before and
+                            difference(initial.crop(bottom_rect), shot.crop(bottom_rect)) > 0.02) else None
+        try:
+            menu = wait_for(menu_visible, "Touch did not open bottom menu", 5)
+        except AssertionError:
+            # Older Qt builds can miss the first click while regaining window focus.
+            click(bottom[0] + 288, bottom[1] + 225)
+            menu = wait_for(menu_visible, "Touch did not open bottom menu after retry", 10)
         if difference(initial.crop(top), menu.crop(top)) > 0.025:
             raise AssertionError("Menu obscured upper document")
         press("s")
@@ -284,6 +298,34 @@ def session():
                                     initial.crop(bottom_rect)) < 0.025,
                  "Physical B did not close menu", 15)
         record(current, "pass", "Touch opened menu on lower LCD only; B dismissed it")
+
+        current = "settings_panel"
+        # Use the controller to open the actual Settings item; verify that
+        # menu focus is independent of mouse position and the upper LCD
+        # stays unchanged through the resulting settings sheet.
+        focus_before = guest_count("UI_SETTINGS_FOCUS")
+        settings_before = guest_count("UI_SETTINGS_OPEN")
+        menu_before = guest_count("UI_MENU_OPEN")
+        click(bottom[0] + 288, bottom[1] + 225)
+        wait_for(lambda: guest_count("UI_MENU_OPEN") > menu_before, "Menu did not reopen", 10)
+        for _ in range(16):
+            if guest_count("UI_SETTINGS_FOCUS") > focus_before:
+                break
+            press("g", 0.2)
+            time.sleep(0.25)
+        wait_for(lambda: guest_count("UI_SETTINGS_FOCUS") > focus_before,
+                 "D-pad did not focus Settings", 5)
+        press("a", 0.25)
+        wait_for(lambda: guest_count("UI_SETTINGS_OPEN") > settings_before,
+                 "A did not open Settings", 12)
+        settings = screenshot("01-settings")
+        if difference(initial.crop(top), settings.crop(top)) > 0.025:
+            raise AssertionError("Settings obscured upper document")
+        press("s", 0.25)
+        wait_for(lambda: difference(screenshot("01-settings-closed").crop(bottom_rect),
+                                    initial.crop(bottom_rect)) < 0.035,
+                 "Physical B did not close Settings", 15)
+        record(current, "pass", "D-pad and A opened Settings within touchscreen; B dismissed it")
 
         current = "keyboard_cancel"
         box = open_keyboard(top, bottom, "02-keyboard-cancel")
@@ -308,26 +350,35 @@ def session():
         alpha = changed_page(top, initial.crop(top), "04-alpha")
         record(current, "pass", "Upper framebuffer changed after successful Gemini response; inspect screenshot for text")
 
-        current = "circle_pad"
-        # Azahar defaults: Arrow keys = Circle Pad, T/G/F/H = D-pad.
-        press("Down", 1.2)
-        scrolled = changed_page(top, alpha, "05-scrolled")
-        press("Up", 2.0)
-        restored_page(top, alpha, "06-scroll-restored")
-        record(current, "pass", f"Scroll moved {difference(alpha, scrolled):.1%} of upper-screen pixels and returned")
-
         current = "dpad_link"
-        press("g")
+        # Verify actual guest selection separately from a page request.
+        selected = guest_count("PAD_LINK_SELECT 1 ")
+        press("g", 0.25)
+        wait_for(lambda: guest_count("PAD_LINK_SELECT 1 ") > selected,
+                 "D-pad Down did not select a visible link", 10)
         screenshot("07-link-selected")
-        press("a")
-        wait_for(lambda: requested("/second"), "D-pad Down + A did not request the second page", 25)
+        opened = guest_count("PAD_LINK_OPEN ")
+        press("a", 0.25)
+        wait_for(lambda: guest_count("PAD_LINK_OPEN ") > opened,
+                 "A did not activate selected link", 10)
+        wait_for(lambda: requested("/second"), "Selected link did not request second page", 25)
         bravo = changed_page(top, alpha, "08-bravo")
         record(current, "pass", "Controller selected and opened the fixture's relative link")
 
         current = "back"
-        press("s")  # physical B
+        press("s", 0.25)  # physical B
         restored_page(top, alpha, "09-back")
         record(current, "pass", "Physical B restored first page")
+
+        current = "circle_pad"
+        # Azahar defaults: Arrow keys = Circle Pad, T/G/F/H = D-pad.
+        started = guest_count("PAD_AXIS 1 ")
+        press("Down", 1.8)
+        wait_for(lambda: guest_count("PAD_AXIS 1 ") > started, "Circle Pad axis not received by guest", 10)
+        scrolled = changed_page(top, alpha, "05-scrolled")
+        press("Up", 3.0)
+        restored_page(top, alpha, "06-scroll-restored")
+        record(current, "pass", f"Scroll moved {difference(alpha, scrolled):.1%} of upper-screen pixels and returned")
 
         current = "forward"
         click(bottom[0] + 96, bottom[1] + 218)
