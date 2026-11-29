@@ -147,12 +147,16 @@ extern void lagrange_3ds_debug(const char *, unsigned, unsigned, unsigned);
                     !SDL_SetSurfacePalette(buf, palette)) {
                     lagrange_3ds_debug("GLYPH_STAGING_FAILED", bufSize.x, bufSize.y, 0);
                     goto cleanupGlyphs;
-                }"""),
+                }
+                memset(buf->pixels, 0, (size_t)buf->pitch * buf->h);"""),
         ("""                        SDL_BlitSurface(surfaces[i], NULL, buf,
                                         &(SDL_Rect){ bufX, 0, w, h });
                         pushBack_Array(rasters,""",
-         """                        if (!SDL_BlitSurface(surfaces[i], NULL, buf,
-                                             &(SDL_Rect){ bufX, 0, w, h })) {
+         """                        /* STB already supplied raw 8-bit coverage indices.
+                           Copy rows without invoking SDL palette/blend conversion. */
+                        if (surfaces[i]->format != SDL_PIXELFORMAT_INDEX8 ||
+                            h <= 0 || h > buf->h || w <= 0 || w != surfaces[i]->w ||
+                            !SDL_LockSurface(surfaces[i])) {
                             lagrange_3ds_debug("GLYPH_STAGING_BLIT_FAILED", w, h, 0);
                             /* Clean up all surfaces before leaving this iteration. */
                             for (size_t k = 0; k < 4; ++k) {
@@ -164,6 +168,12 @@ extern void lagrange_3ds_debug(const char *, unsigned, unsigned, unsigned);
                             }
                             goto cleanupGlyphs;
                         }
+                        for (int y = 0; y < h; ++y) {
+                            memcpy((uint8_t *)buf->pixels + y * buf->pitch + bufX,
+                                   (const uint8_t *)surfaces[i]->pixels + y * surfaces[i]->pitch,
+                                   (size_t)w);
+                        }
+                        SDL_UnlockSurface(surfaces[i]);
                         pushBack_Array(rasters,"""),
         ("""        flushGlyphsToCache_(cache, rasters, buf, &oldTarget, &isTargetChanged);
         if (buf && rasters && isEmpty_Array(rasters)) bufX = 0;
