@@ -302,7 +302,7 @@ def session():
     cases = {
         "menu": ("touch_menu",),
         "settings": ("settings_panel",),
-        "keyboard": ("keyboard_cancel",),
+        "keyboard": ("keyboard_cancel", "shoulder_zoom"),
         "scroll": ("keyboard_submit", "gemini_tls", "page_render", "circle_pad"),
         "navigation": ("keyboard_submit", "gemini_tls", "page_render", "dpad_link",
                        "back", "forward", "history_write"),
@@ -428,6 +428,21 @@ def session():
             if requests:
                 raise AssertionError("Cancelled address unexpectedly reached the Gemini fixture")
             record(current, "pass", "Keyboard closed; fixture received no request")
+            current = "shoulder_zoom"
+            before = screenshot("02-before-zoom")
+            # Azahar default Q/W map to physical L/R.
+            run("xdotool", "windowfocus", main_window)
+            changes = guest_count("UI_DOC_ZOOM")
+            press("w", 0.4)
+            wait_for(lambda: guest_count("UI_DOC_ZOOM") > changes, "R did not change document zoom", 10)
+            zoomed = changed_page(top, before.crop(top), "02-zoomed")
+            changes = guest_count("UI_DOC_ZOOM")
+            press("q", 0.4)
+            wait_for(lambda: guest_count("UI_DOC_ZOOM") > changes, "L did not change document zoom", 10)
+            restored_page(top, before.crop(top), "02-zoom-restored")
+            if difference(before.crop(bottom_rect), screenshot("02-after-zoom").crop(bottom_rect)) > 0.035:
+                raise AssertionError("Shoulder zoom changed the bottom controls")
+            record(current, "pass", "R increased and L restored document text size; bottom controls unchanged")
 
         else:
             current = "keyboard_submit"

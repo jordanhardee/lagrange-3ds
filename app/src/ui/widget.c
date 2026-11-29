@@ -1647,11 +1647,17 @@ static void overflowHoverAnimation_(iAny *widget) {
 }
 
 static void unfadeOverflowScrollIndicator_Widget_(iWidget *d) {
+#ifndef __3DS__
     remove_Periodic(periodic_App(), d);
+#endif
     /* SDL3 ticks are Uint64. On ARM a mismatched %u shifts the following %p. */
     add_Periodic(periodic_App(), d, format_CStr("overflow.fade time:%u ptr:%p",
                                                 (unsigned) SDL_GetTicks(), (void *) d));
+#ifdef __3DS__
+    setValue_Anim(&d->overflowScrollOpacity, 1.0f, 0);
+#else
     setValue_Anim(&d->overflowScrollOpacity, 1.0f, 70);
+#endif
     animateOverflowScrollOpacity_Widget_(d);
 }
 
@@ -1841,7 +1847,11 @@ iBool processEvent_Widget(iWidget *d, const SDL_Event *ev) {
                         lagrange_3ds_debug("UI_OVERFLOW_FADE", 0, 0, 0);
 #endif
                         remove_Periodic(periodic_App(), d);
+#ifdef __3DS__
+                        setValue_Anim(&d->overflowScrollOpacity, 0, 0);
+#else
                         setValue_Anim(&d->overflowScrollOpacity, 0, 200);
+#endif
                         animateOverflowScrollOpacity_Widget_(d);
                     }
                     return iTrue;

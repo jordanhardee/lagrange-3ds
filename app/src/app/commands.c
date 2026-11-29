@@ -922,6 +922,10 @@ iBool handleCommand_App(const char *cmd) {
         }
         if (setInt_ScopeRules(scope, zoomPercent_DocPrefsInt, zoom)) {
             docPrefsChanged_App();
+#ifdef __3DS__
+            extern void lagrange_3ds_debug(const char *, unsigned, unsigned, unsigned);
+            lagrange_3ds_debug("UI_DOC_ZOOM", (unsigned) oldZoom, (unsigned) zoom, 0);
+#endif
         }
         return iTrue;
     }

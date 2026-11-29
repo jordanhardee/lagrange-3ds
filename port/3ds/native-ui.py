@@ -65,6 +65,33 @@ iRect safeRect_Root(const iRoot *d) {"""),
         ("        w->rect.size.x = d->widthAsGaps * gap_UI;\n        updateMetrics_SidebarWidget_(d);",
          "        w->rect.size.x = 320;\n        updateMetrics_SidebarWidget_(d);"),
         ("    iRect r = safeRect_Root(root);", "    iRect r = panelRect_3ds_Root(root);"),
+        ("    const iWidget *nav = findChild_Widget(root->widget, \"navbar\");\n    const iWidget *bar = findChild_Widget(root->widget, \"bottombar\");\n    const int top = 240 + (nav ? height_Widget(nav) : 0);",
+         """    const iWidget *bar = findChild_Widget(root->widget, "bottombar");
+    /* Collection owns the touchscreen above the permanent toolbar. */
+    const int top = 240;"""),
+        ("            setFlags_Widget(w, horizontalOffset_WidgetFlag | keepOnTop_WidgetFlag, iFalse);",
+         """            setFlags_Widget(w, horizontalOffset_WidgetFlag, iFalse);
+            setFlags_Widget(w, keepOnTop_WidgetFlag, !isHiding);"""),
+        ("                setVisualOffset_Widget(\n                    w, bottom_Rect(rect_Root(w->root)) - w->rect.pos.y, 300, animFlags);",
+         "                setVisualOffset_Widget(w, 0, 0, 0);"),
+        ("    setBackgroundColor_Widget(w, none_ColorId);",
+         "    setBackgroundColor_Widget(w, uiBackgroundSidebar_ColorId);"),
+        ("        setFlags_Widget(d->actions, drawBackgroundToBottom_WidgetFlag, iTrue);",
+         "        setFlags_Widget(d->actions, drawBackgroundToBottom_WidgetFlag, iFalse);"),
+        ("            setFlags_Widget(w, drawBackgroundToBottom_WidgetFlag, isPortrait_App());",
+         "            setFlags_Widget(w, drawBackgroundToBottom_WidgetFlag, iFalse);"),
+        ("        setFont_LabelWidget(sheetTitle, uiLabelBig_FontId);\n        setFont_LabelWidget(closeButton, uiLabelBigBold_FontId);",
+         """        setFont_LabelWidget(sheetTitle, uiLabel_FontId);
+        setFont_LabelWidget(closeButton, uiLabelBold_FontId);"""),
+        ("    setButtonFont_SidebarWidget(d, isPhone ? uiLabelBig_FontId : uiLabel_FontId);",
+         "    setButtonFont_SidebarWidget(d, uiLabel_FontId);"),
+        ("    else if (isSlidingSheet_SidebarWidget_(d)) {\n        if (ev->type == SDL_EVENT_MOUSE_WHEEL) {",
+         """    else if (isSlidingSheet_SidebarWidget_(d)) {
+        /* Fixed handheld collection panel, not a draggable phone sheet. */
+        if (ev->type == SDL_EVENT_MOUSE_WHEEL) return iFalse;
+        if (ev->type == SDL_EVENT_USER && ev->user.code == widgetTouchEnds_UserEventCode)
+            return iFalse;
+        if (ev->type == SDL_EVENT_MOUSE_WHEEL) {"""),
         ("    setFixedSize_Widget(w, init_I2(-1, bottom_Rect(panelRect_3ds_(w->root)) - d->midSheetTop));\n    setPos_Widget(w, init_I2(0, d->midSheetTop));",
          """    const iRect area = panelRect_3ds_(w->root);
     setFlags_Widget(w, resizeToParentWidth_WidgetFlag, iFalse);
@@ -309,10 +336,30 @@ static void swipeVertically"""),
                        (unsigned)size_PtrArray(&d->view->visibleLinks), direction > 0);"""),
     ])
     edit(root / "app/src/ui/inputwidget.c", [
-        ("        if (!isFocused_Widget(w) || !isEditing_InputWidget_(d) ||\n            nativeKeyboardActive_3ds_) return iTrue;",
-         """        if (!isFocused_Widget(w) || !isEditing_InputWidget_(d) ||
-            nativeKeyboardActive_3ds_ || isAllowedToInsertNewline_InputWidget_(d) ||
-            (d->inFlags & isSensitive_InputWidgetFlag)) return iTrue;"""),
+        ("        if (size_String(initial) >= 1024) return iTrue;",
+         """        if (size_String(initial) >= 1024) {
+            keyboardTrace_3ds_("LAGRANGE_3DS_SWKBD_INPUT_TOO_LONG");
+            end_InputWidget(d, iFalse);
+            if (isFocused_Widget(w)) setFocus_Widget(NULL);
+            return iTrue;
+        }"""),
+        ("        swkbdInit(&keyboard, SWKBD_TYPE_NORMAL, 2, maxChars);",
+         """        swkbdInit(&keyboard, SWKBD_TYPE_NORMAL, 2, maxChars);
+        if (d->inFlags & isSensitive_InputWidgetFlag) {
+            swkbdSetPasswordMode(&keyboard, SWKBD_PASSWORD_HIDE);
+        }
+        else if (isAllowedToInsertNewline_InputWidget_(d)) {
+            swkbdSetFeatures(&keyboard, SWKBD_MULTILINE);
+        }"""),
+        ("                !isAllowedToInsertNewline_InputWidget_(d) &&\n                !(d->inFlags & isSensitive_InputWidgetFlag) &&\n                size_String(text_InputWidget(d)) < 1024;",
+         "                iTrue;"),
+        ("        /* An applet error leaves the themed editor usable. Never treat\n           an invalid return code as confirmation or as new input. */\n        if (button == SWKBD_BUTTON_CONFIRM || button == SWKBD_BUTTON_LEFT) {\n            if (isFocused_Widget(w)) setFocus_Widget(NULL);\n        }",
+         """        /* No competing on-screen keyboard. Preserve text on applet errors. */
+        if (button != SWKBD_BUTTON_CONFIRM && button != SWKBD_BUTTON_LEFT) {
+            end_InputWidget(d, iFalse);
+            keyboardTrace_3ds_("LAGRANGE_3DS_SWKBD_ERROR");
+        }
+        if (isFocused_Widget(w)) setFocus_Widget(NULL);"""),
         ("    iRect visible = visibleRect_Root(w->root);",
          "    iRect visible = panelRect_3ds_Root(w->root);"),
     ])
@@ -540,7 +587,8 @@ static void ticker_Gamepad_(void *context) {"""),
         }
         else if (button == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER ||
                  button == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) {
-            postCommand_Root(root, button == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER ? "tabs.prev" : "tabs.next");
+            postCommand_Root(root, button == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER ?
+                             "zoom.delta arg:-10" : "zoom.delta arg:10");
         }
         else if (dir && !panel && !isInputFocused_()) {
             if (button == SDL_GAMEPAD_BUTTON_DPAD_UP || button == SDL_GAMEPAD_BUTTON_DPAD_DOWN)
@@ -596,9 +644,23 @@ static void ticker_Gamepad_(void *context) {"""),
     end = source.index("\n    return iFalse;\n}\n\nvoid draw_Gamepad", start)
     source = source[:start] + source[end:]
     gamepad.write_text(source)
+    reference = root / "app/res/about/reference.gmi"
+    text = reference.read_text()
+    start = text.index("The location of user data files can be changed")
+    end = text.index("Files with the .lst extension", start)
+    text = text[:start] + ("On Nintendo 3DS, Lagrange stores its persistent data in /3ds/lagrange/ "
+                          "on the SD card.\n\n") + text[end:]
+    reference.write_text(text)
     for name in ("help.gmi", "mobile-help.gmi"):
         path = root / "app/res/about" / name
         text = path.read_text()
+        heading = text.index("\n")
+        text = text[:heading] + ("\n\n## Nintendo 3DS controls\n\n"
+            "* L/R: smaller/larger document text.\n"
+            "* Circle Pad: scroll. D-pad: select links or controls.\n"
+            "* A: activate. B: back or dismiss. X: enter URL. Y/START: menu.\n"
+            "* Open Tabs is available in the collection menu.\n"
+            "* Text entry uses the Nintendo system keyboard.\n") + text[heading:]
         text = "\n".join(line for line in text.split("\n")
                          if not line.startswith(("* Audio playback", "* There is an audio playback indicator",
                                                  "## 4.3 Audio", "Audio keeps playing")))

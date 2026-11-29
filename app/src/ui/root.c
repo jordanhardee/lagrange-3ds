@@ -2579,10 +2579,12 @@ void createUserInterface_Root(iRoot *d) {
         setId_Widget(menu, "toolbar.menu"); /* view menu */
     }
 #endif /* iPlatformMobile */
+#ifndef __3DS__
     if (isHandheld_Platform()) {
         iKeyboardWidget *kbd = new_KeyboardWidget();
         addChildIdFlags_Widget(root, iClob(kbd), "keyboard", 0);
     }
+#endif
     setupMovableElements_Root_(d);
     updateNavBarActions_(navBar);
     updatePadding_Root(d);
