@@ -165,7 +165,7 @@ void drawLayerEffects_Widget"""),
         }"""),
     ])
     edit(root / "app/src/ui/documentwidget.c", [
-        ('#include "documentwidget.h"', '#include "documentwidget.h"\n#include "gamepad.h"'),
+        ('#include "doc/impl.h"', '#include "doc/impl.h"\n#include "gamepad.h"'),
         ("isScrollableWithWheel_DocumentWidget_(const iDocumentWidget *d) {",
          """isScrollableWithWheel_DocumentWidget_(const iDocumentWidget *d, const SDL_MouseWheelEvent *wheel) {
     if (wheel->which == mouseId_Gamepad) {
