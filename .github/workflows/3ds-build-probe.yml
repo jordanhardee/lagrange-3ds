@@ -2,7 +2,7 @@ name: Nintendo 3DS port - build probe
 
 on:
   push:
-    branches: [3ds-dev]
+    branches: [3ds-dev, 'claude/**']
   workflow_dispatch:
 
 permissions:
@@ -1106,6 +1106,35 @@ jobs:
           echo "::error::No guest first-frame marker; inspect emulator logs and screenshot before attributing failure to Lagrange"
           exit 1
           SCRIPT
+      - name: Print emulator screens and guest render log
+        if: always()
+        run: |
+          set +e
+          ls -la emulator-report || true
+          /usr/bin/python3 - <<'PY'
+          import base64, glob, io, os
+          from PIL import Image
+          for f in sorted(glob.glob('emulator-report/*.png')):
+              try:
+                  im = Image.open(f).convert('RGB')
+                  im = im.crop((400, 200, 880, 780))
+              except Exception as e:
+                  print('SKIP', f, e)
+                  continue
+              b = io.BytesIO()
+              im.save(b, 'PNG', optimize=True)
+              s = base64.b64encode(b.getvalue()).decode()
+              name = os.path.basename(f)
+              print(f'::group::PNG {name} {len(s)}')
+              for i in range(0, len(s), 3000):
+                  print(f'B64 {name} ' + s[i:i + 3000])
+              print('::endgroup::')
+          PY
+          for log in emulator-report/guest-debug.log; do
+            echo "::group::$log (render/memory lines)"
+            grep -E 'HEAP|MEMORY|GLYPH|VISBUF|PAINT|FAILED|DISCARDED|PRESENTER|TOP_PIXELS|BOTTOM_PIXELS' "$log" | head -150
+            echo "::endgroup::"
+          done
       - name: Upload emulator evidence
         if: always()
         uses: actions/upload-artifact@v4
