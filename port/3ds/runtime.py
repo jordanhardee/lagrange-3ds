@@ -323,6 +323,27 @@ fail:
 #ifdef __3DS__
     /* Extra fullscreen windows would compete for the same two displays. */
     d->prefs.detachedPrefs = iFalse;
+#if defined (LAGRANGE_USE_GAMEPAD)
+    /* Earlier 3DS builds saved Xbox-position defaults to prefs.cfg:
+       physical B (SOUTH) opened links and physical A (EAST) went back.
+       Swap exactly that saved pair once; later user choices are kept. */
+    {
+        static const char *abMigrated = "sdmc:/3ds/lagrange/gamepad-ab.migrated";
+        FILE *mark = fopen(abMigrated, "rb");
+        if (mark) {
+            fclose(mark);
+        }
+        else {
+            if (actions_Gamepad[primary_GamepadAction] == SDL_GAMEPAD_BUTTON_SOUTH &&
+                actions_Gamepad[cancel_GamepadAction] == SDL_GAMEPAD_BUTTON_EAST) {
+                actions_Gamepad[primary_GamepadAction] = SDL_GAMEPAD_BUTTON_EAST;
+                actions_Gamepad[cancel_GamepadAction]  = SDL_GAMEPAD_BUTTON_SOUTH;
+            }
+            mark = fopen(abMigrated, "wb");
+            if (mark) fclose(mark);
+        }
+    }
+#endif
 #endif"""),
     ])
     edit(root / "app/src/ui/util.h", [

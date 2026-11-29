@@ -152,8 +152,9 @@ extern void lagrange_3ds_debug(const char *, unsigned, unsigned, unsigned);
         ("""                        SDL_BlitSurface(surfaces[i], NULL, buf,
                                         &(SDL_Rect){ bufX, 0, w, h });
                         pushBack_Array(rasters,""",
-         """                        /* STB already supplied raw 8-bit coverage indices.
-                           Copy rows without invoking SDL palette/blend conversion. */
+         """                        /* The rasterizer (FreeType in this build; STB otherwise)
+                           supplies raw 8-bit coverage indices. Copy rows without
+                           invoking SDL palette/blend conversion. */
                         if (surfaces[i]->format != SDL_PIXELFORMAT_INDEX8 ||
                             h <= 0 || h > buf->h || w <= 0 || w != surfaces[i]->w ||
                             !SDL_LockSurface(surfaces[i])) {

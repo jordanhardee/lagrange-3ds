@@ -204,8 +204,11 @@ def app(root):
     s = s.replace(old, "        top = top_Rect(safeRect);")
     sidebar.write_text(s)
 
-    # Upstream SDL maps the physical Nintendo A/B/X/Y buttons to
-    # SOUTH/EAST/WEST/NORTH respectively. Preserve configurable actions.
+    # SDL's pinned 3DS gamepad mapping is positional: physical A (right) is
+    # EAST, B (bottom) is SOUTH, X (top) is NORTH and Y (left) is WEST.
+    # Upstream defaults assume an Xbox pad (SOUTH = primary, EAST = cancel),
+    # which made the 3DS B button open links and A go back. Use Nintendo
+    # convention: A = primary/open, B = cancel/back. Actions stay configurable.
     edit(root / "app/src/ui/gamepad.c", [
         ("""    SDL_GAMEPAD_BUTTON_SOUTH,
     SDL_GAMEPAD_BUTTON_WEST,
@@ -215,9 +218,9 @@ def app(root):
     SDL_GAMEPAD_BUTTON_BACK,
     SDL_GAMEPAD_BUTTON_EAST | triggerMod_Gamepad,
     SDL_GAMEPAD_BUTTON_NORTH,""",
-         """    SDL_GAMEPAD_BUTTON_SOUTH,
+         """    SDL_GAMEPAD_BUTTON_EAST,  /* primary: physical A */
     SDL_GAMEPAD_BUTTON_NORTH,
-    SDL_GAMEPAD_BUTTON_EAST,
+    SDL_GAMEPAD_BUTTON_SOUTH, /* cancel: physical B */
     SDL_GAMEPAD_BUTTON_START,
     SDL_GAMEPAD_BUTTON_NORTH | triggerMod_Gamepad,
     SDL_GAMEPAD_BUTTON_BACK,
