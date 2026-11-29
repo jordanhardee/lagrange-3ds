@@ -280,45 +280,128 @@ def app(root):
                 }
             }"""),
     ])
-    # Link selection is derived from the existing document's visible link
-    # decoration runs, never an index into a copied list of URLs.
+    # Link selection walks the document's own link decoration runs (never an
+    # index into a copied list of URLs). The upper screen is only 240 px tall,
+    # so the D-pad must also reach links just below the fold: the next link
+    # within one screenful is selected and scrolled into view; otherwise the
+    # page scrolls, so the D-pad still moves through long link-free text.
     edit(root / "app/src/ui/documentwidget.h", [
         ("void    updateSize_DocumentWidget               (iDocumentWidget *);",
          """void    selectLink_3ds_DocumentWidget           (iDocumentWidget *, int direction);
 void    openSelectedLink_3ds_DocumentWidget      (iDocumentWidget *);
 void    updateSize_DocumentWidget               (iDocumentWidget *);"""),
     ])
+    # Every scroll calls updateVisible, which drops hover state, including the
+    # key-selected link. Keep a D-pad selection while it is still on screen.
+    edit(root / "app/src/doc/documentview.c", [
+        ("    unhover_DocumentView_(d);\n",
+         """#ifdef __3DS__
+    const iGmRun *keyLink_3ds = d->hoverKeyLink;
+#endif
+    unhover_DocumentView_(d);
+#ifdef __3DS__
+    if (keyLink_3ds && indexOf_PtrArray(&d->visibleLinks, keyLink_3ds) != iInvalidPos) {
+        d->hoverLink = d->hoverKeyLink = keyLink_3ds;
+        invalidateLink_DocumentView(d, keyLink_3ds->linkId);
+        updateHoverLinkInfo_DocumentView(d);
+    }
+#endif
+"""),
+    ])
     edit(root / "app/src/ui/documentwidget.c", [
         ("static void swipeVertically_DocumentWidget_",
-         """void selectLink_3ds_DocumentWidget(iDocumentWidget *d, int direction) {
-    if (!d || !d->view) return;
-    const iGmRun *first = NULL, *last = NULL, *prev = NULL, *next = NULL;
-    iBool found = iFalse;
-    iConstForEach(PtrArray, i, &d->view->visibleLinks) {
-        const iGmRun *run = i.ptr;
-        if (!(run->flags & decoration_GmRunFlag) || !run->linkId) continue;
-        if (!first) first = run;
-        if (found && !next) next = run;
-        if (run == d->view->hoverKeyLink) found = iTrue;
-        else if (!found) prev = run;
-        last = run;
+         """struct LinkScan_3ds {
+    const iGmRun *anchor; /* current selection, or NULL */
+    int           dir;    /* +1 forward, -1 backward */
+    const iGmRun *found;
+};
+
+static void scanLink_3ds_(void *context, const iGmRun *run) {
+    struct LinkScan_3ds *s = context;
+    if (!(run->flags & decoration_GmRunFlag) || !run->linkId) return;
+    if (s->dir > 0) {
+        if (!s->found && (!s->anchor || run > s->anchor)) s->found = run;
     }
-    const iGmRun *selected = direction < 0 ? (found && prev ? prev : last)
-                                           : (found && next ? next : first);
-    d->view->hoverLink = d->view->hoverKeyLink = selected;
-    updateHoverLinkInfo_DocumentView(d->view);
-    invalidateVisibleLinks_DocumentView(d->view);
+    else if (!s->anchor || run < s->anchor) {
+        s->found = run; /* keeps the last one before the anchor */
+    }
+}
+
+struct RunCheck_3ds {
+    const iGmRun *target;
+    iBool         valid;
+};
+
+static void checkRun_3ds_(void *context, const iGmRun *run) {
+    struct RunCheck_3ds *c = context;
+    if (run == c->target) c->valid = iTrue;
+}
+
+void selectLink_3ds_DocumentWidget(iDocumentWidget *d, int direction) {
+    if (!d || !d->view || !d->view->doc || !direction) return;
+    iDocumentView *view   = d->view;
+    const iRangei  vis    = visibleRange_DocumentView(view);
+    const int      height = iMax(1, vis.end - vis.start);
+    const int      docEnd = iMax(size_GmDocument(view->doc).y, vis.end);
+    const int      margin = lineHeight_Text(paragraph_FontId);
+    const int      dur    = smoothDuration_DocumentWidget_(keyboard_ScrollType);
+    const iGmRun  *anchor = view->hoverKeyLink;
+    /* A selection scrolled away (e.g. with the Circle Pad) no longer anchors
+       navigation; continue from what is currently on the upper screen. */
+    if (anchor && (bottom_Rect(anchor->visBounds) <= vis.start ||
+                   top_Rect(anchor->visBounds) >= vis.end)) {
+        anchor = NULL;
+    }
+    struct LinkScan_3ds scan = { anchor, direction > 0 ? 1 : -1, NULL };
+    if (scan.dir > 0) {
+        render_GmDocument(view->doc,
+                          (iRangei){ anchor ? top_Rect(anchor->visBounds) : vis.start, docEnd },
+                          scanLink_3ds_, &scan);
+    }
+    else {
+        render_GmDocument(view->doc,
+                          (iRangei){ 0, anchor ? bottom_Rect(anchor->visBounds) : vis.end },
+                          scanLink_3ds_, &scan);
+    }
+    const iGmRun *target = scan.found;
+    if (target && (scan.dir > 0 ? top_Rect(target->visBounds) >= vis.end + height
+                                : bottom_Rect(target->visBounds) <= vis.start - height)) {
+        target = NULL; /* more than a screenful away: scroll toward it first */
+    }
+    if (!target) {
+        smoothScroll_DocumentView(view, scan.dir * height * 2 / 3, dur);
+        refresh_Widget(d);
+        return;
+    }
+    int offset = 0;
+    if (bottom_Rect(target->visBounds) > vis.end) {
+        offset = iMin(bottom_Rect(target->visBounds) - vis.end + margin,
+                      top_Rect(target->visBounds) - vis.start);
+    }
+    else if (top_Rect(target->visBounds) < vis.start) {
+        offset = top_Rect(target->visBounds) - vis.start - margin;
+    }
+    if (offset) {
+        /* Jump without animation: updateVisible runs synchronously here and
+           resets hover state, so the selection must be applied afterwards. */
+        immediateScroll_DocumentView(view, offset);
+    }
+    view->hoverLink = view->hoverKeyLink = target;
+    updateHoverLinkInfo_DocumentView(view);
+    invalidateVisibleLinks_DocumentView(view);
     refresh_Widget(d);
 }
 
 void openSelectedLink_3ds_DocumentWidget(iDocumentWidget *d) {
-    if (!d || !d->view || !d->view->hoverKeyLink) return;
-    iConstForEach(PtrArray, i, &d->view->visibleLinks) {
-        const iGmRun *run = i.ptr;
-        if (run == d->view->hoverKeyLink && run->linkId) {
-            postOpenLinkCommand_DocumentWidget_(d, run->linkId, 0);
-            return;
-        }
+    if (!d || !d->view || !d->view->doc || !d->view->hoverKeyLink) return;
+    /* The selection may still be scrolling into view. Confirm it is a run
+       of the current layout instead of requiring it to be visible. */
+    struct RunCheck_3ds check = { d->view->hoverKeyLink, iFalse };
+    render_GmDocument(d->view->doc,
+                      (iRangei){ 0, iMax(1, size_GmDocument(d->view->doc).y) },
+                      checkRun_3ds_, &check);
+    if (check.valid && check.target->linkId) {
+        postOpenLinkCommand_DocumentWidget_(d, check.target->linkId, 0);
     }
 }
 
