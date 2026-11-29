@@ -664,6 +664,14 @@ jobs:
               -Wl,-u,__syscall_tls_create -Wl,-u,__syscall_tls_set
               -Wl,-u,__syscall_tls_get -Wl,-u,__syscall_tls_delete)
           ctr_create_3dsx(lagrange-3ds-tls-probe)
+          add_executable(lagrange-3ds-network-test "$ENV{GITHUB_WORKSPACE}/port/3ds/network-test.c")
+          target_link_libraries(lagrange-3ds-network-test PRIVATE OpenSSL::SSL OpenSSL::Crypto ctru m)
+          target_sources(lagrange-3ds-network-test PRIVATE "$ENV{GITHUB_WORKSPACE}/port/3ds/pthread-tls.c")
+          target_link_options(lagrange-3ds-network-test PRIVATE
+              -Wl,--wrap=threadCreate -Wl,--wrap=threadExit
+              -Wl,-u,__syscall_tls_create -Wl,-u,__syscall_tls_set
+              -Wl,-u,__syscall_tls_get -Wl,-u,__syscall_tls_delete)
+          ctr_create_3dsx(lagrange-3ds-network-test)
           EOF
             cat > /tmp/3ds-tls-probe/main.c <<'EOF'
           #include <openssl/rand.h>
@@ -689,6 +697,8 @@ jobs:
             cmake --build /tmp/3ds-tls-build --parallel 2
             test -s /tmp/3ds-tls-build/lagrange-3ds-tls-probe.3dsx
             cp /tmp/3ds-tls-build/lagrange-3ds-tls-probe.3dsx port-report/
+            test -s /tmp/3ds-tls-build/lagrange-3ds-network-test.3dsx
+            cp /tmp/3ds-tls-build/lagrange-3ds-network-test.3dsx port-report/
             sha256sum port-report/*.3dsx > port-report/SHA256SUMS
           ) 2>&1 | tee port-report/openssl-link.log
 

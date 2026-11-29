@@ -308,6 +308,12 @@ def session():
                 menu = wait_for(menu_visible, "Touch did not open bottom menu after retry", 10)
             if difference(initial.crop(top), menu.crop(top)) > 0.025:
                 raise AssertionError("Menu obscured upper document")
+            # Hardware crash regression: actually scroll the long menu and
+            # wait for its deferred overflow.fade command to execute.
+            faded = guest_count("UI_OVERFLOW_FADE")
+            press("Down", 0.8)
+            wait_for(lambda: guest_count("UI_OVERFLOW_FADE") > faded,
+                     "Scrolled menu did not complete overflow fade", 15)
             closed = guest_count("UI_MENU_CLOSED")
             press("s", 0.35)
             wait_for(lambda: guest_count("UI_MENU_CLOSED") > closed,

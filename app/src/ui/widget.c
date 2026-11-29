@@ -1648,7 +1648,9 @@ static void overflowHoverAnimation_(iAny *widget) {
 
 static void unfadeOverflowScrollIndicator_Widget_(iWidget *d) {
     remove_Periodic(periodic_App(), d);
-    add_Periodic(periodic_App(), d, format_CStr("overflow.fade time:%u ptr:%p", SDL_GetTicks(), d));
+    /* SDL3 ticks are Uint64. On ARM a mismatched %u shifts the following %p. */
+    add_Periodic(periodic_App(), d, format_CStr("overflow.fade time:%u ptr:%p",
+                                                (unsigned) SDL_GetTicks(), (void *) d));
     setValue_Anim(&d->overflowScrollOpacity, 1.0f, 70);
     animateOverflowScrollOpacity_Widget_(d);
 }
@@ -1815,7 +1817,12 @@ iBool processEvent_Widget(iWidget *d, const SDL_Event *ev) {
                     d->drawBuf->isValid = iFalse;
                 }
                 else if (equalWidget_Command(cmd, d, "overflow.fade")) {
-                    if (SDL_GetTicks() - argLabel_Command(cmd, "time") > 750) {
+                    if ((uint32_t) ((uint32_t) SDL_GetTicks() -
+                                    (uint32_t) argLabel_Command(cmd, "time")) > 750u) {
+#ifdef __3DS__
+                        extern void lagrange_3ds_debug(const char *, unsigned, unsigned, unsigned);
+                        lagrange_3ds_debug("UI_OVERFLOW_FADE", 0, 0, 0);
+#endif
                         remove_Periodic(periodic_App(), d);
                         setValue_Anim(&d->overflowScrollOpacity, 0, 200);
                         animateOverflowScrollOpacity_Widget_(d);
