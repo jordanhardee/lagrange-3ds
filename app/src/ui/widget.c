@@ -1655,6 +1655,23 @@ static void unfadeOverflowScrollIndicator_Widget_(iWidget *d) {
     animateOverflowScrollOpacity_Widget_(d);
 }
 
+/* Controller scrolling moves the widget directly rather than going through
+   the mouse-wheel event handler. Keep the indicator lifecycle identical. */
+iBool scrollOverflowWithIndicator_Widget(iWidget *d, int delta) {
+    if (!d || !delta || d->flags & destroyPending_WidgetFlag) return iFalse;
+    const iInt2 before = d->rect.pos;
+    if (!scrollOverflow_Widget(d, delta) || isEqual_I2(before, d->rect.pos)) {
+        return iFalse;
+    }
+    unfadeOverflowScrollIndicator_Widget_(d);
+#ifdef __3DS__
+    extern void lagrange_3ds_debug(const char *, unsigned, unsigned, unsigned);
+    lagrange_3ds_debug("UI_OVERFLOW_SCROLL", (unsigned) (delta < 0),
+                       (unsigned) height_Widget(d), 0);
+#endif
+    return iTrue;
+}
+
 void applyInteractiveResize_Widget(iWidget *d, int width) {
     d->rect.size.x = width;
     d->rect.size.x = iMax(d->minSize.x, d->rect.size.x);

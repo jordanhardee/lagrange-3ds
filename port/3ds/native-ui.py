@@ -421,7 +421,7 @@ static void scrollDelta_3ds_(iGamepad *d, int delta) {
             if (scrollable) scrollable = findOverflowScrollable_Widget(scrollable);
             if (!within_3ds_(scrollable, scope) && (scope->flags & overflowScrollable_WidgetFlag))
                 scrollable = scope;
-            if (within_3ds_(scrollable, scope)) scrollOverflow_Widget(scrollable, -delta);
+            if (within_3ds_(scrollable, scope)) scrollOverflowWithIndicator_Widget(scrollable, -delta);
         }
     }
     else {

@@ -376,6 +376,7 @@ size_t  indexOfChild_Widget         (const iWidget *, const iAnyObject *child); 
 void    changeChildIndex_Widget     (iWidget *, iAnyObject *child, size_t newIndex); /* O(n) */
 void    arrange_Widget              (iWidget *);
 iBool   scrollOverflow_Widget       (iWidget *, int delta); /* moves the widget */
+iBool   scrollOverflowWithIndicator_Widget(iWidget *, int delta); /* user scroll */
 void    applyInteractiveResize_Widget(iWidget *, int width);
 iBool   dispatchEvent_Widget        (iWidget *, const SDL_Event *);
 iBool   processEvent_Widget         (iWidget *, const SDL_Event *);

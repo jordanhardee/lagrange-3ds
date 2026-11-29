@@ -38,7 +38,7 @@ struct Impl_PeriodicCommand {
     iAny *   context;
     iString  command;
     uint32_t delay;
-    uint32_t dueTime;
+    uint64_t dueTime;
 };
 
 static void init_PeriodicCommand(iPeriodicCommand *d, iAny *context, const char *command,
@@ -46,7 +46,7 @@ static void init_PeriodicCommand(iPeriodicCommand *d, iAny *context, const char 
     initCStr_String(&d->command, command);
     d->context = context;
     d->delay   = (delay ? delay : defaultDelay_Periodic_);
-    d->dueTime = SDL_GetTicks() + delay;
+    d->dueTime = SDL_GetTicks() + d->delay;
 }
 
 static void deinit_PeriodicCommand(iPeriodicCommand *d) {
@@ -102,7 +102,7 @@ static void removePending_Periodic_(iPeriodic *d) {
 static iBool isDispatching_;
 
 iBool dispatchCommands_Periodic(iPeriodic *d) {
-    const uint32_t now = SDL_GetTicks();
+    const uint64_t now = SDL_GetTicks();
 //    if (now - d->lastPostTime < postingInterval_Periodic_) {
 //        return iFalse;
 //    }
@@ -113,12 +113,13 @@ iBool dispatchCommands_Periodic(iPeriodic *d) {
     iAssert(isEmpty_PtrSet(&d->pendingRemoval));
     iForEach(Array, i, &d->commands.values) {
         iPeriodicCommand *pc = i.value;
-        iAssert(isInstance_Object(pc->context, &Class_Widget));
         if (contains_PtrSet(&d->pendingRemoval, pc->context)) {
             /* This context is pending removal due to previously dispatched Periodic events
                during the current loop execution. */
             continue;
         }
+        /* Never inspect an object already queued for removal. */
+        iAssert(isInstance_Object(pc->context, &Class_Widget));
         if (flags_Widget(pc->context) & destroyPending_WidgetFlag) {
             /* Destroyed but not yet collected; root/window may already be stale. */
             continue;
@@ -179,7 +180,7 @@ void addDelay_Periodic(iPeriodic *d, uint32_t delay, iAny *context, const char *
         iPeriodicCommand *pc = at_SortedArray(&d->commands, pos);
         setCStr_String(&pc->command, command);
         pc->delay = (delay ? delay : defaultDelay_Periodic_);
-        pc->dueTime = SDL_GetTicks() + delay;
+        pc->dueTime = SDL_GetTicks() + pc->delay;
     }
     else {
         iPeriodicCommand pc;

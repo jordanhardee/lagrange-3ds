@@ -153,6 +153,36 @@ def press(key, duration=0.15):
     run("xdotool", "keyup", key)
 
 
+def hold_axis(key, marker, main_window):
+    """Leave a delivered axis held; caller must release in a finally block.
+
+    Re-focus the actual emulator window and retry only if no guest event was
+    observed. Do not turn a missed input or missing scroll into a pass.
+    """
+    previous = guest_count(marker)
+    for attempt in range(3):
+        run("xdotool", "keyup", key)
+        run("xdotool", "windowfocus", main_window)
+        time.sleep(0.35)
+        if guest_count(marker) > previous:
+            # The preceding attempt arrived late; do not double-scroll.
+            return False
+        run("xdotool", "keydown", key)
+        try:
+            wait_for(lambda: guest_count(marker) > previous,
+                     f"Circle Pad {key} axis not received by guest", 4)
+            return True
+        except AssertionError:
+            run("xdotool", "keyup", key)
+            print(f"Circle Pad {key} input retry {attempt+1}/3, focus={focus()}", flush=True)
+        except BaseException:
+            run("xdotool", "keyup", key)
+            raise
+    if guest_count(marker) > previous:
+        return False
+    raise AssertionError(f"Circle Pad {key} axis not received by guest after refocus/retries")
+
+
 def keyboard_box(img, top):
     # The native Qt dialog is a distinct, small focused X11 window.
     # Do not assume black pixels surround it: saved failure screenshots
@@ -311,9 +341,21 @@ def session():
             # Hardware crash regression: actually scroll the long menu and
             # wait for its deferred overflow.fade command to execute.
             faded = guest_count("UI_OVERFLOW_FADE")
-            press("Down", 0.8)
+            moved = guest_count("UI_OVERFLOW_SCROLL")
+            try:
+                hold_axis("Down", "PAD_AXIS 1 1 ", main_window)
+                wait_for(lambda: guest_count("UI_OVERFLOW_SCROLL") > moved,
+                         "Circle Pad did not move an overflow widget", 10)
+                scrolled_menu = wait_for(
+                    lambda: (shot if difference(menu.crop(bottom_rect), (shot := screenshot("01-menu-scrolled")).crop(bottom_rect)) > 0.02 else None),
+                    "No visible lower-screen menu scrolling", 10)
+            finally:
+                run("xdotool", "keyup", "Down")
+            if difference(initial.crop(top), scrolled_menu.crop(top)) > 0.025:
+                raise AssertionError("Menu scrolling changed upper document")
             wait_for(lambda: guest_count("UI_OVERFLOW_FADE") > faded,
                      "Scrolled menu did not complete overflow fade", 15)
+            screenshot("01-menu-faded")
             closed = guest_count("UI_MENU_CLOSED")
             press("s", 0.35)
             wait_for(lambda: guest_count("UI_MENU_CLOSED") > closed,
@@ -322,7 +364,7 @@ def session():
                 shot = screenshot("01-menu-closed")
                 return shot if difference(initial.crop(bottom_rect), shot.crop(bottom_rect)) < 0.035 else None
             wait_for(menu_dismissed, "Menu close event did not restore the lower screen", 10)
-            record(current, "pass", "Touch opened menu on lower LCD only; B dismissed it")
+            record(current, "pass", "Touch opened menu; Circle Pad moved it on lower LCD; delayed fade completed; B dismissed it")
 
         elif scenario == "settings":
             current = "settings_panel"
@@ -405,21 +447,15 @@ def session():
             if scenario == "scroll":
                 current = "circle_pad"
                 # Azahar defaults: Arrow keys = Circle Pad, T/G/F/H = D-pad.
-                started = guest_count("PAD_AXIS 1 1 ")
-                run("xdotool", "keydown", "Down")
                 try:
-                    wait_for(lambda: guest_count("PAD_AXIS 1 1 ") > started,
-                             "Circle Pad down axis not received by guest", 10)
+                    hold_axis("Down", "PAD_AXIS 1 1 ", main_window)
                     scrolled = changed_page(top, alpha, "05-scrolled")
                 finally:
                     run("xdotool", "keyup", "Down")
                 # The release may already have been observed; allow a short settle.
                 time.sleep(0.5)
-                started = guest_count("PAD_AXIS 1 0 ")
-                run("xdotool", "keydown", "Up")
                 try:
-                    wait_for(lambda: guest_count("PAD_AXIS 1 0 ") > started,
-                             "Circle Pad up axis not received by guest", 10)
+                    hold_axis("Up", "PAD_AXIS 1 0 ", main_window)
                     restored_page(top, alpha, "06-scroll-restored")
                 finally:
                     run("xdotool", "keyup", "Up")
