@@ -72,6 +72,9 @@ struct Impl_Touch {
     iWidget *affinity; /* widget on which the touch started */
     iBool hasMoved;
     iBool isTapBegun;
+#ifdef __3DS__
+    iBool overflowStylus;
+#endif
     iBool isLeftDown;
     iBool isTouchDrag;
     iBool isTapAndHold;
@@ -366,6 +369,9 @@ static void update_TouchState_(void *ptr) {
     /* Check for long presses to simulate right clicks. */
     iForEach(Array, i, d->touches) {
         iTouch *touch = i.value;
+#ifdef __3DS__
+        if (touch->overflowStylus) continue; /* no long press, edge swipe or inertia */
+#endif
         postPendingScroll_TouchState_(d, touch);
         if (touch->pinchId || touch->isTouchDrag) {
             continue;
@@ -709,8 +715,24 @@ iBool processEvent_Touch(const SDL_Event *ev) {
             .startPos = pos,
             .carryVelocity = widgetMomentum_TouchState_(d, aff),
         };
+#ifdef __3DS__
+        /* A drag beginning on an overflowing panel owns the gesture until
+           release. widgetDestroyed_Touch removes invalid affinities. */
+        iWidget *flow = findOverflowScrollable_Widget(aff);
+        if (flow && y_F3(pos) >= 240 && isVisible_Widget(flow) &&
+            !(flow->flags & destroyPending_WidgetFlag)) {
+            newTouch.affinity = flow;
+            newTouch.overflowStylus = iTrue;
+            newTouch.edge = none_TouchEdge;
+            newTouch.didBeginOnTouchDrag = iFalse;
+            clear_Array(d->moms);
+        }
+#endif
         pushPos_Touch_(&newTouch, pos, fingTime);
         pushBack_Array(d->touches, &newTouch);
+#ifdef __3DS__
+        if (newTouch.overflowStylus) return iTrue;
+#endif
         dispatchNotification_Touch_(back_Array(d->touches), widgetTouchBegins_UserEventCode);
         /* Some widgets rely on hover state for scrolling. */
         if (flags_Widget(aff) & hover_WidgetFlag && ~flags_Widget(aff) & touchDrag_WidgetFlag) {
@@ -722,6 +744,28 @@ iBool processEvent_Touch(const SDL_Event *ev) {
     }
     else if (ev->type == SDL_EVENT_FINGER_MOTION) {
         iTouch *touch = find_TouchState_(d, fing->fingerID);
+#ifdef __3DS__
+        if (touch && touch->overflowStylus) {
+            if (!isVisible_Widget(touch->affinity) ||
+                (touch->affinity->flags & destroyPending_WidgetFlag)) {
+                touch->hasMoved = iTrue;
+                return iTrue;
+            }
+            int delta = iRound(y_F3(pos) - y_F3(touch->pos[0]));
+            if (!touch->hasMoved) {
+                delta = iRound(y_F3(pos) - y_F3(touch->startPos));
+                if (iAbs(delta) < 5 && fabsf(x_F3(pos) - x_F3(touch->startPos)) < 5)
+                    return iTrue;
+                touch->hasMoved = iTrue;
+            }
+            pushPos_Touch_(touch, pos, fingTime);
+            if (delta && scrollOverflowWithIndicator_Widget(touch->affinity, delta)) {
+                extern void lagrange_3ds_debug(const char *, unsigned, unsigned, unsigned);
+                lagrange_3ds_debug("UI_STYLUS_SCROLL", (unsigned)(delta < 0), (unsigned)iAbs(delta), 0);
+            }
+            return iTrue;
+        }
+#endif
         if (touch && touch->edge) {
             clear_Array(d->moms);
             pushPos_Touch_(touch, pos, fingTime);
@@ -906,6 +950,20 @@ iBool processEvent_Touch(const SDL_Event *ev) {
                 endPinch_TouchState_(d, touch->pinchId);
                 break;
             }
+#ifdef __3DS__
+            if (touch->overflowStylus) {
+                iTouch finished = *touch;
+                remove_ArrayIterator(&i);
+                if (!finished.hasMoved && isVisible_Widget(finished.affinity) &&
+                    !(finished.affinity->flags & destroyPending_WidgetFlag) &&
+                    fabsf(y_F3(pos) - y_F3(finished.startPos)) < 5 &&
+                    fabsf(x_F3(pos) - x_F3(finished.startPos)) < 5) {
+                    pushPos_Touch_(&finished, pos, fingTime);
+                    dispatchClick_Touch_(&finished, SDL_BUTTON_LEFT);
+                }
+                return iTrue;
+            }
+#endif
             if (touch->edge &&
                 (touch->didPostEdgeMove /* an edge swipe that begun must always be finished */
                  || !isStationary_Touch_(touch))) {

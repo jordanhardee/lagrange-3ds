@@ -20,7 +20,8 @@ from PIL import Image, ImageChops
 OUT = Path(os.environ["OUT"])
 DATA = Path(os.environ["XDG_DATA_HOME"]) / "azahar-emu" / "sdmc" / "3ds" / "lagrange"
 PID = int(sys.argv[1])
-BASE = "gemini://127.0.0.1:19650"
+BASE = ("gemini://localhost:19650" if os.environ.get("ACCEPTANCE_CASE") == "scroll"
+        else "gemini://127.0.0.1:19650")
 RESULT = OUT / "session-results.json"
 REQUESTS = OUT / "gemini-requests.jsonl"
 stages = {}
@@ -341,19 +342,38 @@ def session(server, rotated):
                 menu = wait_for(menu_visible, "Touch did not open bottom menu after retry", 10)
             if difference(initial.crop(top), menu.crop(top)) > 0.025:
                 raise AssertionError("Menu obscured upper document")
-            # Hardware crash regression: actually scroll the long menu and
-            # wait for its deferred overflow.fade command to execute.
+            # Actual touchscreen gesture, not a controller substitute.
+            stylus_moved = guest_count("UI_STYLUS_SCROLL")
+            closed_before_drag = guest_count("UI_MENU_CLOSED")
+            run("xdotool", "mousemove", str(bottom[0]+160), str(bottom[1]+190))
+            run("xdotool", "mousedown", "1")
+            try:
+                for y in range(180, 55, -10):
+                    run("xdotool", "mousemove", str(bottom[0]+160), str(bottom[1]+y))
+                    time.sleep(0.08)
+            finally:
+                run("xdotool", "mouseup", "1")
+            wait_for(lambda: guest_count("UI_STYLUS_SCROLL") > stylus_moved,
+                     "Stylus did not scroll overflow menu", 10)
+            stylus_frame = screenshot("01-stylus-scrolled")
+            if difference(menu.crop(bottom_rect), stylus_frame.crop(bottom_rect)) < 0.02:
+                raise AssertionError("Stylus gesture did not visibly move menu")
+            if guest_count("UI_MENU_CLOSED") != closed_before_drag:
+                raise AssertionError("Stylus drag unexpectedly activated/dismissed menu")
+            if difference(initial.crop(top), stylus_frame.crop(top)) > 0.025:
+                raise AssertionError("Stylus scrolling affected upper screen")
+            menu = stylus_frame
             faded = guest_count("UI_OVERFLOW_FADE")
             moved = guest_count("UI_OVERFLOW_SCROLL")
             try:
-                hold_axis("Down", "PAD_AXIS 1 1 ", main_window)
+                hold_axis("Up", "PAD_AXIS 1 0 ", main_window)
                 wait_for(lambda: guest_count("UI_OVERFLOW_SCROLL") > moved,
                          "Circle Pad did not move an overflow widget", 10)
                 scrolled_menu = wait_for(
                     lambda: (shot if difference(menu.crop(bottom_rect), (shot := screenshot("01-menu-scrolled")).crop(bottom_rect)) > 0.02 else None),
                     "No visible lower-screen menu scrolling", 10)
             finally:
-                run("xdotool", "keyup", "Down")
+                run("xdotool", "keyup", "Up")
             if difference(initial.crop(top), scrolled_menu.crop(top)) > 0.025:
                 raise AssertionError("Menu scrolling changed upper document")
             wait_for(lambda: guest_count("UI_OVERFLOW_FADE") > faded,
@@ -367,7 +387,7 @@ def session(server, rotated):
                 shot = screenshot("01-menu-closed")
                 return shot if difference(initial.crop(bottom_rect), shot.crop(bottom_rect)) < 0.035 else None
             wait_for(menu_dismissed, "Menu close event did not restore the lower screen", 10)
-            record(current, "pass", "Touch opened menu; Circle Pad moved it on lower LCD; delayed fade completed; B dismissed it")
+            record(current, "pass", "Touch opened menu; stylus drag and Circle Pad moved it on lower LCD; delayed fade completed; B dismissed it")
 
         elif scenario == "settings":
             current = "settings_panel"
@@ -559,7 +579,7 @@ def main():
         cert = Path(tmp) / "cert.pem"
         key = Path(tmp) / "key.pem"
         run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
-            "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
+            "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1,DNS:localhost",
             "-keyout", str(key), "-out", str(cert), timeout=20)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.minimum_version = ssl.TLSVersion.TLSv1_2

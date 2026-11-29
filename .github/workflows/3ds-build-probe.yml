@@ -750,7 +750,18 @@ jobs:
           patch_socket("errno = sockError;\n                        iDebug", "errno = sockError;\n                        rc = -1;\n                        iDebug")
           patch_socket("socklen_t argLen  = sizeof(int);", "")
           patch_socket("socklen_t argLen = sizeof(int);", "")
-          sock.write_text('#include "socket-connect.h"\n' + source)
+          # Match the tested native connect path: libctru supports just O_NONBLOCK.
+          patch_socket("    long flags = fcntl(d->fd, F_GETFL, 0);\n    if (flags < 0) {\n        return iFalse;\n    }\n    iChangeFlags(flags, O_NONBLOCK, set);",
+                       "    int flags = set ? O_NONBLOCK : 0;")
+          patch_socket("rc && errno != EINPROGRESS", "rc && errno != EINPROGRESS && errno != EWOULDBLOCK && errno != EAGAIN && errno != EALREADY", 2)
+          patch_socket("static void setError_Socket_(iSocket *d, int number, const char *message) {",
+                       'static void setError_Socket_(iSocket *d, int number, const char *message) {\n    lagrange_3ds_debug("NET_SOCKET_ERROR", (unsigned)number, 0, 0);')
+          patch_socket("static iThreadResult connectAsync_Socket_(iThread *thd) {",
+                       'static iThreadResult connectAsync_Socket_(iThread *thd) {\n    lagrange_3ds_debug("NET_CONNECT_BEGIN", 0, 0, 0);')
+          patch_socket("setStatus_Socket_(d, connected_SocketStatus);\n                    startThread_Socket_(d);",
+                       'setStatus_Socket_(d, connected_SocketStatus);\n                    lagrange_3ds_debug("NET_TCP_OK", 0, 0, 0);\n                    startThread_Socket_(d);')
+          patch_socket("if (sockError) {", 'lagrange_3ds_debug("NET_CONNECT_RESULT", (unsigned)sockError, (unsigned)fds[1].revents, 0);\n                    if (sockError) {')
+          sock.write_text('#include "socket-connect.h"\nextern void lagrange_3ds_debug(const char *, unsigned, unsigned, unsigned);\n' + source)
           p = root / "src/address.c"
           s = p.read_text()
           assert s.count("<ifaddrs.h>") == 1, "unexpected interface discovery include"
@@ -763,7 +774,11 @@ jobs:
               s = s.replace(old, new)
           replace_one("#  include <net/if.h>\n", "")
           replace_one('#include "networkproxy.h"', '#undef AI_V4MAPPED_CFG\n#define AI_V4MAPPED_CFG 0\n\n#include "networkproxy.h"')
+          # Match physical network probe: plain AF_INET/SOCK_STREAM/0.
+          replace_one("AI_V4MAPPED_CFG | AI_ADDRCONFIG | (isEmpty_String(&d->hostName) ? AI_PASSIVE : 0)", "(isEmpty_String(&d->hostName) ? AI_PASSIVE : 0)")
+          replace_one("(d->socktype == SOCK_DGRAM ? IPPROTO_UDP : IPPROTO_TCP)", "(d->socktype == SOCK_DGRAM ? IPPROTO_UDP : 0)")
           replace_one("(d->socktype == SOCK_DGRAM ? AF_INET     : AF_UNSPEC /* v4 or v6 */)", "AF_INET")
+          replace_one("        iGuardMutex(d->mutex,\n            d->count = 0;", '        extern void lagrange_3ds_debug(const char *, unsigned, unsigned, unsigned);\n        lagrange_3ds_debug("NET_DNS_RESULT", (unsigned)rc, d->info != NULL, (unsigned)hints.ai_flags);\n        iGuardMutex(d->mutex,\n            d->count = 0;')
           replace_one("        .ai_family   = AF_UNSPEC,", "        .ai_family   = AF_INET,")
           replace_one("    return sizeof(struct sockaddr_in6);", "    return d->ai_addrlen;")
           replace_one("        case AF_INET6:\n            return ((const struct sockaddr_in6 *) d->ai_addr)->sin6_port;\n", "")
@@ -907,6 +922,7 @@ jobs:
           #include <arpa/inet.h>
           #include <poll.h>
           #include "socket-connect.h"
+          extern void lagrange_3ds_debug(const char *, unsigned, unsigned, unsigned);
 
           iDefineTypeConstruction(Pipe)
 
@@ -969,6 +985,7 @@ jobs:
               return 0;
           fail:
               saved = errno;
+              lagrange_3ds_debug("NET_WAKE_PAIR_ERROR", (unsigned)saved, 0, 0);
               if (reader >= 0) close(reader);
               if (writer >= 0) close(writer);
               if (listener >= 0) close(listener);

@@ -410,6 +410,11 @@ static void applyFilter_GmRequest_(iGmRequest *d) {
 
 static void requestFinished_GmRequest_(iGmRequest *d, iTlsRequest *req) {
     iAssert(req == d->req);
+#ifdef __3DS__
+    extern void lagrange_3ds_debug(const char *, unsigned, unsigned, unsigned);
+    lagrange_3ds_debug("NET_TLS_FINISHED status/verified/cert", (unsigned)status_TlsRequest(req),
+                       (unsigned)isVerified_TlsRequest(req), serverCertificate_TlsRequest(req) != NULL);
+#endif
     lock_Mutex(d->mtx);
     /* There shouldn't be anything left to read. */ {
         iBlock *data = readAll_TlsRequest(req);
@@ -446,6 +451,9 @@ static void requestFinished_GmRequest_(iGmRequest *d, iTlsRequest *req) {
         }
     }
     checkServerCertificate_GmRequest_(d);
+#ifdef __3DS__
+    lagrange_3ds_debug("NET_GEMINI_STATUS", (unsigned)d->resp->statusCode, (unsigned)d->state, 0);
+#endif
     unlock_Mutex(d->mtx);
     /* Check for content filters. */
     if (d->isRespFiltered && d->state == finished_GmRequestState) {
@@ -1586,6 +1594,10 @@ void submit_GmRequest(iGmRequest *d) {
         return;
     }
     /* Submitting a Gemini-compatible request. */
+#ifdef __3DS__
+    extern void lagrange_3ds_debug(const char *, unsigned, unsigned, unsigned);
+    lagrange_3ds_debug("NET_GEMINI_SUBMIT proxy/identity", (unsigned)d->isProxy, d->identity != NULL, 0);
+#endif
     d->state = receivingHeader_GmRequestState;
     d->req = new_TlsRequest();
     if (d->identity) {
