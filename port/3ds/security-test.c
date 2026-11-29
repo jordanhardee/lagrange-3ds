@@ -151,8 +151,8 @@ int main(void) {
         }
     }
     report("SECURITY_PROBE %s\n",ok?"PASS":"FAIL");
-    if (logfile) fclose(logfile);
     report("Press START to exit.\n");
+    if (logfile) fclose(logfile);
     logfile=NULL;
     while(aptMainLoop()) { hidScanInput(); if(hidKeysDown()&KEY_START) break;
         gfxFlushBuffers(); gfxSwapBuffers(); gspWaitForVBlank(); }
