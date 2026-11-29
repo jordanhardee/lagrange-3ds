@@ -90,6 +90,17 @@ int main(int argc, char **argv) {
     REQUIRE(SDL_RenderTexture(r, atlas, NULL, &glyphDst));
     REQUIRE(pixel(r,100,20,200,35,45) && pixel(r,101,20,0,0,0) &&
             pixel(r,102,20,200,35,45) && pixel(r,103,20,0,0,0));
+    /* Verify the replacement direct atlas update does not disturb another
+       active target, and preserves exact opaque and transparent pixels. */
+    REQUIRE(SDL_SetRenderTarget(r, t));
+    const Uint32 direct[4] = {0x00ffffffu, 0xffffffffu, 0x00ffffffu, 0xffffffffu};
+    REQUIRE(SDL_UpdateTexture(atlas, NULL, direct, sizeof(direct)));
+    REQUIRE(SDL_GetRenderTarget(r) == t && pixel(r, 4,4,70,80,90));
+    REQUIRE(SDL_SetRenderTarget(r, NULL));
+    const SDL_FRect directDst = {110,20,4,1};
+    REQUIRE(SDL_RenderTexture(r, atlas, NULL, &directDst));
+    REQUIRE(pixel(r,110,20,200,35,45) && pixel(r,111,20,0,0,0) &&
+            pixel(r,112,20,200,35,45) && pixel(r,113,20,0,0,0));
     REQUIRE(SDL_RenderPresent(r));
     FILE *flag = fopen("sdmc:/3ds/lagrange/gpu-present.enable","rb");
     const bool wantGPU = flag != NULL;

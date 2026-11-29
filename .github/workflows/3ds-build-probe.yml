@@ -835,6 +835,7 @@ jobs:
             python3 port/3ds/handheld-ui.py app .
             python3 port/3ds/runtime.py app .
             python3 port/3ds/graphics.py app .
+            python3 port/3ds/memory-render.py .
             git diff -- app > port-report/lagrange-handheld-ui.patch
             # Add static transitive dependencies explicitly, without rewriting
             # desktop library names or adding unresolved host libraries.
@@ -1085,6 +1086,12 @@ jobs:
               test -d "$XDG_DATA_HOME/azahar-emu/sdmc/3ds/lagrange/cache"
               # Match the physical original 3DS XL, not Azahar's New 3DS default.
               grep -Eq 'DEBUG_START schema/new3ds/mainPriority 1 0 [0-9]+' "$XDG_DATA_HOME/azahar-emu/sdmc/3ds/lagrange/debug.log"
+              grep -Eq 'HEAP_LAYOUT normal/linear [0-9]+ 16777216 0' "$XDG_DATA_HOME/azahar-emu/sdmc/3ds/lagrange/debug.log"
+              grep -q GLYPH_ATLAS_READY "$XDG_DATA_HOME/azahar-emu/sdmc/3ds/lagrange/debug.log"
+              if grep -Eq 'PAINT_TARGET_FAILED|GLYPH_.*FAILED|GLYPH_UPLOAD_OOM|VISBUF_ALLOC_FAILED' "$XDG_DATA_HOME/azahar-emu/sdmc/3ds/lagrange/debug.log"; then
+                echo "::error::Browser texture allocation or upload failed"
+                exit 1
+              fi
               echo 'Guest reached dual-screen framebuffer update and created virtual SD storage.' | tee "$OUT/result.txt"
               if test "$LAGRANGE_GRAPHICS_MODE" = gpu; then
                 # Falling back to the CPU is allowed for users, but not a GPU test pass.
