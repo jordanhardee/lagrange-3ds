@@ -259,7 +259,7 @@ def restored_page(top, reference, name):
 
 def session():
     current = "layout"
-    for stage in ("layout", "keyboard_cancel", "keyboard_submit", "gemini_tls", "page_render",
+    for stage in ("layout", "touch_menu", "keyboard_cancel", "keyboard_submit", "gemini_tls", "page_render",
                   "circle_pad", "dpad_link", "back", "forward", "history_write"):
         record(stage, "pending")
     try:
@@ -268,6 +268,23 @@ def session():
         top, bottom = locate_screens(initial)
         main_window = focus()
         record(current, "pass", f"top={top}, bottom={bottom}, focus={main_window}")
+        current = "touch_menu"
+        bottom_rect = (bottom[0], bottom[1], bottom[0] + 320, bottom[1] + 240)
+        # Menu icon is the last bottom toolbar button. Opening it must
+        # alter the touchscreen but not cover or move the upper document.
+        click(bottom[0] + 288, bottom[1] + 225)
+        def menu_visible():
+            shot = screenshot("01-menu")
+            return shot if difference(initial.crop(bottom_rect), shot.crop(bottom_rect)) > 0.02 else None
+        menu = wait_for(menu_visible, "Touch did not open bottom menu", 15)
+        if difference(initial.crop(top), menu.crop(top)) > 0.025:
+            raise AssertionError("Menu obscured upper document")
+        press("s")
+        wait_for(lambda: difference(screenshot("01-menu-closed").crop(bottom_rect),
+                                    initial.crop(bottom_rect)) < 0.025,
+                 "Physical B did not close menu", 15)
+        record(current, "pass", "Touch opened menu on lower LCD only; B dismissed it")
+
         current = "keyboard_cancel"
         box = open_keyboard(top, bottom, "02-keyboard-cancel")
         type_address(box, BASE + "/cancelled", "02-keyboard-cancel-typed")

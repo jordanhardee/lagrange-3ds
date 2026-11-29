@@ -129,6 +129,12 @@ iRect safeRect_Root(const iRoot *d) {"""),
     for (const iWidget *w = d;"""),
         ("    const int   winTop  = iMax(top_Rect(safeRect_Root(d->root)), top_Rect(visRect)) +",
          "    const int   winTop  = iMax(top_Rect(panelRect_3ds_Root(d->root)), top_Rect(visRect)) +"),
+        ("int roundCorners_Widget(const iWidget *d, int *radius) {",
+         """int roundCorners_Widget(const iWidget *d, int *radius) {
+    if (!radius_UI) { *radius = 0; return 0; }"""),
+        ("int groupCorners_Widget(const iWidget *d, int *radius) {",
+         """int groupCorners_Widget(const iWidget *d, int *radius) {
+    if (!radius_UI) { *radius = 0; return 0; }"""),
         ("    const iBool isShadowStyle = (d->flags & keepOnTop_WidgetFlag) != 0;",
          "    const iBool isShadowStyle = iFalse; /* PICA presenter does not accelerate CPU shadows */"),
         ("    if (isFaded) {\n        drawBackgroundFade_Widget_(d);\n    }",
@@ -157,6 +163,29 @@ void drawLayerEffects_Widget"""),
         else {
             class_Widget(vis->widget)->draw(vis->widget);
         }"""),
+    ])
+    edit(root / "app/src/ui/documentwidget.c", [
+        ('#include "documentwidget.h"', '#include "documentwidget.h"\n#include "gamepad.h"'),
+        ("isScrollableWithWheel_DocumentWidget_(const iDocumentWidget *d) {",
+         """isScrollableWithWheel_DocumentWidget_(const iDocumentWidget *d, const SDL_MouseWheelEvent *wheel) {
+    if (wheel->which == mouseId_Gamepad) {
+        return wheel->mouse_y < 240 && document_Root(constAs_Widget(d)->root) == d;
+    }"""),
+        ("             isScrollableWithWheel_DocumentWidget_(d)) {",
+         "             isScrollableWithWheel_DocumentWidget_(d, &ev->wheel)) {"),
+        ("else if (ev->type == SDL_EVENT_MOUSE_WHEEL && isScrollableWithWheel_DocumentWidget_(d)) {",
+         "else if (ev->type == SDL_EVENT_MOUSE_WHEEL && isScrollableWithWheel_DocumentWidget_(d, &ev->wheel)) {"),
+        ("    d->view->hoverLink = d->view->hoverKeyLink = selected;",
+         """    d->flags &= ~noHoverWhileScrolling_DocumentWidgetFlag;
+    d->view->hoverLink = d->view->hoverKeyLink = selected;"""),
+    ])
+    edit(root / "app/src/ui/inputwidget.c", [
+        ("        if (!isFocused_Widget(w) || !isEditing_InputWidget_(d) ||\n            nativeKeyboardActive_3ds_) return iTrue;",
+         """        if (!isFocused_Widget(w) || !isEditing_InputWidget_(d) ||
+            nativeKeyboardActive_3ds_ || isAllowedToInsertNewline_InputWidget_(d) ||
+            (d->inFlags & isSensitive_InputWidgetFlag)) return iTrue;"""),
+        ("    iRect visible = visibleRect_Root(w->root);",
+         "    iRect visible = panelRect_3ds_Root(w->root);"),
     ])
     edit(root / "app/src/ui/labelwidget.c", [
         ("            const iRect root   = visibleRect_Root(w->root);",
@@ -187,6 +216,9 @@ void drawLayerEffects_Widget"""),
         const iWidget *sidebar = findChild_Widget(root_Gamepad_(d)->widget, "sidebar");
         const iBool panel = d->panelFocus || (scope && scope != root_Gamepad_(d)->widget) ||
                             (sidebar && isVisible_Widget(sidebar)) || !isEmpty_PtrSet(d->openMenus);
+        /* A coordinate for wheel routing only; never a visible pointer
+           or a synthetic mouse-motion event. */
+        d->pointer = init_I2(200, panel ? 360 : 120);
         SDL_PushEvent((SDL_Event *) &(SDL_MouseWheelEvent) {
             .type = SDL_EVENT_MOUSE_WHEEL, .which = mouseId_Gamepad,
             .windowID = id_Window(d->window),
@@ -262,13 +294,20 @@ void drawLayerEffects_Widget"""),
         }
         else if (dir) {
             if (!focused || !isVisible_Widget(focused) || (scope && focusRoot_Widget(focused) != scope)) {
-                setFocus_Widget(findFocusable_Widget(NULL, forward_WidgetFocusDir));
+                setFocusWithMethod_Widget(findFocusable_Widget(NULL, forward_WidgetFocusDir), arrowKeys_FocusMethod);
             }
             else {
                 const int key = button == SDL_GAMEPAD_BUTTON_DPAD_UP ? SDLK_UP :
                     button == SDL_GAMEPAD_BUTTON_DPAD_DOWN ? SDLK_DOWN :
                     button == SDL_GAMEPAD_BUTTON_DPAD_LEFT ? SDLK_LEFT : SDLK_RIGHT;
-                emulateKeyPress_Window(d->window, key, 0);
+                if (isInstance_Object(focused, &Class_LabelWidget) || isInputFocused_()) {
+                    const enum iDirection direction = button == SDL_GAMEPAD_BUTTON_DPAD_UP ? up_Direction :
+                        button == SDL_GAMEPAD_BUTTON_DPAD_DOWN ? down_Direction :
+                        button == SDL_GAMEPAD_BUTTON_DPAD_LEFT ? left_Direction : right_Direction;
+                    iWidget *next = findAdjacentFocusable_Widget(focused, direction);
+                    if (next && isVisible_Widget(next)) setFocusWithMethod_Widget(next, arrowKeys_FocusMethod);
+                }
+                else emulateKeyPress_Window(d->window, key, 0);
             }
         }
         else if (button == SDL_GAMEPAD_BUTTON_SOUTH) {
@@ -276,9 +315,11 @@ void drawLayerEffects_Widget"""),
             else if (focused && isVisible_Widget(focused) && !isDisabled_Widget(focused) &&
                      (!scope || focusRoot_Widget(focused) == scope)) {
                 if (isInstance_Object(focused, &Class_LabelWidget)) postCommand_Widget(focused, "trigger");
+                else if (isInstance_Object(focused, &Class_InputWidget))
+                    postCommand_Widget(focused, "n3ds.keyboard.open");
                 else emulateKeyPress_Window(d->window, SDLK_RETURN, 0);
             }
-            else setFocus_Widget(findFocusable_Widget(NULL, forward_WidgetFocusDir));
+            else setFocusWithMethod_Widget(findFocusable_Widget(NULL, forward_WidgetFocusDir), arrowKeys_FocusMethod);
         }
         return iTrue;
     }
@@ -286,6 +327,21 @@ void drawLayerEffects_Widget"""),
         case SDL_EVENT_GAMEPAD_AXIS_MOTION: {"""),
     ])
 
+
+    gamepad = root / "app/src/ui/gamepad.c"
+    source = gamepad.read_text()
+    start = source.index("    /* Original desktop/gamepad pointer implementation is unreachable on 3DS. */")
+    end = source.index("\n}\n\nstatic void animate_Gamepad_", start)
+    source = source[:start] + source[end:]
+    start = source.index("    return; /* never synthesize pointer motion */")
+    end = source.index("\n}\n\nvoid movePointerOntoWidget_Gamepad", start)
+    source = source[:start] + source[end:]
+    # The preceding 3DS-specific handler consumes every axis/button event.
+    # Remove the old switch completely, including fake mouse button events.
+    start = source.index("    switch (event->type) {\n        case SDL_EVENT_GAMEPAD_AXIS_MOTION: {")
+    end = source.index("\n    return iFalse;\n}\n\nvoid draw_Gamepad", start)
+    source = source[:start] + source[end:]
+    gamepad.write_text(source)
     for name in ("help.gmi", "mobile-help.gmi"):
         path = root / "app/res/about" / name
         text = path.read_text()
