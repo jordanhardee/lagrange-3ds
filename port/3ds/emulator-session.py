@@ -249,6 +249,20 @@ def changed_page(top, previous, name, minimum=0.015):
     return screenshot(name).crop(top)
 
 
+def url_bar(img, bottom):
+    # Address text at the top of the lower screen. The two fixture pages
+    # look alike on the upper screen, so page identity is checked here.
+    x, y = bottom
+    return img.crop((x + 40, y + 8, x + 260, y + 36))
+
+
+def address_is(bottom, reference, name, description):
+    def check():
+        img = screenshot(name)
+        return img if difference(url_bar(img, bottom), reference) < 0.01 else None
+    return wait_for(check, description, 15)
+
+
 def restored_page(top, reference, name):
     def check():
         img = screenshot(name).crop(top)
@@ -289,6 +303,7 @@ def session():
 
         current = "page_render"
         alpha = changed_page(top, initial.crop(top), "04-alpha")
+        alpha_url = url_bar(screenshot("04-alpha-address"), bottom)
         record(current, "pass", "Upper framebuffer changed after successful Gemini response; inspect screenshot for text")
 
         current = "circle_pad"
@@ -305,16 +320,22 @@ def session():
         press("a")
         wait_for(lambda: requested("/second"), "D-pad Down + A did not request the second page", 25)
         bravo = changed_page(top, alpha, "08-bravo")
+        time.sleep(1.0)
+        bravo_url = url_bar(screenshot("08-bravo-address"), bottom)
+        if difference(alpha_url, bravo_url) < 0.015:
+            raise AssertionError("Address bar did not change to the second page")
         record(current, "pass", "Controller selected and opened the fixture's relative link")
 
         current = "back"
         press("s")  # physical B
-        restored_page(top, alpha, "09-back")
-        record(current, "pass", "Physical B restored first page")
+        # Back restores the first page's scroll position, so compare the
+        # address bar rather than the (scrolled) upper screen.
+        address_is(bottom, alpha_url, "09-back", "Physical B did not return to the first page")
+        record(current, "pass", "Physical B returned to the first page")
 
         current = "forward"
         click(bottom[0] + 96, bottom[1] + 218)
-        restored_page(top, bravo, "10-forward")
+        address_is(bottom, bravo_url, "10-forward", "Touchscreen forward arrow did not reopen the second page")
         record(current, "pass", "Touchscreen forward arrow restored second page")
 
         current = "history_write"
