@@ -26,6 +26,7 @@ REQUESTS = OUT / "gemini-requests.jsonl"
 stages = {}
 lock = threading.Lock()
 requests = []
+connections = []
 
 
 def run(*args, timeout=10):
@@ -55,6 +56,8 @@ def wait_for(predicate, description, seconds=20):
 
 class Capsule(socketserver.BaseRequestHandler):
     def handle(self):
+        with lock:
+            connections.append(time.monotonic())
         try:
             with self.server.context.wrap_socket(self.request, server_side=True) as conn:
                 conn.settimeout(8)
@@ -297,7 +300,7 @@ def restored_page(top, reference, name):
     return wait_for(check, f"Upper screen did not return to expected page for {name}", 15)
 
 
-def session():
+def session(server, rotated):
     scenario = os.environ["ACCEPTANCE_CASE"]
     cases = {
         "menu": ("touch_menu",),
@@ -305,7 +308,7 @@ def session():
         "keyboard": ("keyboard_cancel", "shoulder_zoom"),
         "scroll": ("keyboard_submit", "gemini_tls", "page_render", "circle_pad"),
         "navigation": ("keyboard_submit", "gemini_tls", "page_render", "dpad_link",
-                       "back", "forward", "history_write"),
+                       "back", "forward", "history_write", "tofu_rotation"),
     }
     if scenario not in cases:
         raise ValueError(f"Unknown acceptance scenario: {scenario}")
@@ -513,6 +516,33 @@ def session():
                 saved = wait_for(history_saved, "Both fixture URLs not found in visited.lst", 45)
                 (OUT / "visited-fixture.lst").write_text(saved)
                 record(current, "pass", "Both URLs saved by browser to virtual SD; relaunch verification is separate")
+
+                current = "tofu_rotation"
+                trusted = DATA / "trusted.lst"
+                def pin():
+                    try:
+                        return next((line.split()[-1] for line in trusted.read_text().splitlines()
+                                     if line.startswith("127.0.0.1;19650 ")), None)
+                    except OSError:
+                        return None
+                original = wait_for(pin, "First-use certificate was not pinned", 10)
+                if len(original) != 64 or any(ch not in "0123456789abcdef" for ch in original.lower()):
+                    raise AssertionError("Stored public-key fingerprint is not SHA-256 hex")
+                server.context = rotated
+                with lock:
+                    attempts = len(connections)
+                    request_count = len(requests)
+                # Physical touchscreen reload control; do not accept the warning.
+                click(bottom[0] + 304, bottom[1] + 20)
+                wait_for(lambda: len(connections) > attempts,
+                         "Reload did not attempt a connection to rotated certificate", 15)
+                changed_page(top, bravo, "11-untrusted-certificate")
+                time.sleep(1)
+                if len(requests) != request_count:
+                    raise AssertionError("Browser sent a Gemini request after untrusted key rotation")
+                if pin() != original:
+                    raise AssertionError("Browser silently replaced the pinned public key")
+                record(current, "pass", "Changed self-signed key rejected; no application request and original pin retained")
     except Exception as exc:
         record(current, "fail", str(exc))
         screenshot("99-failure")
@@ -534,12 +564,20 @@ def main():
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(cert, key)
+        rotated_cert = Path(tmp) / "rotated.pem"
+        rotated_key = Path(tmp) / "rotated-key.pem"
+        run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
+            "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
+            "-keyout", str(rotated_key), "-out", str(rotated_cert), timeout=20)
+        rotated = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        rotated.minimum_version = ssl.TLSVersion.TLSv1_2
+        rotated.load_cert_chain(rotated_cert, rotated_key)
         with Server(("127.0.0.1", 19650), Capsule) as server:
             server.context = context
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                session()
+                session(server, rotated)
             finally:
                 server.shutdown()
                 thread.join(timeout=3)

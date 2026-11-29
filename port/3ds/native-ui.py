@@ -5,6 +5,23 @@ from pathlib import Path
 from runtime import edit
 
 def app(root):
+    edit(root / "app/src/main.c", [
+        ("static bool debugEnabled_3ds_;",
+         "static bool debugEnabled_3ds_;\nstatic FILE *debugFile_3ds_;"),
+        ('        FILE *file = fopen(DEBUG_PATH_3DS, "a");',
+         '        FILE *file = debugFile_3ds_;'),
+        ("            fclose(file);\n        }\n    }\n    LightLock_Unlock(&debugLock_3ds_);",
+         "            fflush(file);\n        }\n    }\n    LightLock_Unlock(&debugLock_3ds_);"),
+        ('    FILE *file = fopen(DEBUG_PATH_3DS, "w");\n    if (!file) return;\n    fclose(file);',
+         '    FILE *file = fopen(DEBUG_PATH_3DS, "w");\n    if (!file) return;\n    debugFile_3ds_ = file;'),
+        ('    lagrange_3ds_debug("MAIN_RETURN", 0, 0, 0);',
+         '''    lagrange_3ds_debug("MAIN_RETURN", 0, 0, 0);
+    LightLock_Lock(&debugLock_3ds_);
+    debugEnabled_3ds_ = false;
+    if (debugFile_3ds_) fclose(debugFile_3ds_);
+    debugFile_3ds_ = NULL;
+    LightLock_Unlock(&debugLock_3ds_);'''),
+    ])
     edit(root / "app/src/ui/root.h", [
         ("iRect       safeRect_Root                       (const iRoot *);",
          """iRect       safeRect_Root                       (const iRoot *);

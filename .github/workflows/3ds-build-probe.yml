@@ -672,6 +672,14 @@ jobs:
               -Wl,-u,__syscall_tls_create -Wl,-u,__syscall_tls_set
               -Wl,-u,__syscall_tls_get -Wl,-u,__syscall_tls_delete)
           ctr_create_3dsx(lagrange-3ds-network-test)
+          add_executable(lagrange-3ds-security-test "$ENV{GITHUB_WORKSPACE}/port/3ds/security-test.c")
+          target_link_libraries(lagrange-3ds-security-test PRIVATE OpenSSL::SSL OpenSSL::Crypto ctru m)
+          target_sources(lagrange-3ds-security-test PRIVATE "$ENV{GITHUB_WORKSPACE}/port/3ds/pthread-tls.c")
+          target_link_options(lagrange-3ds-security-test PRIVATE
+              -Wl,--wrap=threadCreate -Wl,--wrap=threadExit -Wl,--wrap=sslcGenerateRandomData
+              -Wl,-u,__syscall_tls_create -Wl,-u,__syscall_tls_set
+              -Wl,-u,__syscall_tls_get -Wl,-u,__syscall_tls_delete)
+          ctr_create_3dsx(lagrange-3ds-security-test)
           EOF
             cat > /tmp/3ds-tls-probe/main.c <<'EOF'
           #include <openssl/rand.h>
@@ -699,6 +707,8 @@ jobs:
             cp /tmp/3ds-tls-build/lagrange-3ds-tls-probe.3dsx port-report/
             test -s /tmp/3ds-tls-build/lagrange-3ds-network-test.3dsx
             cp /tmp/3ds-tls-build/lagrange-3ds-network-test.3dsx port-report/
+            test -s /tmp/3ds-tls-build/lagrange-3ds-security-test.3dsx
+            cp /tmp/3ds-tls-build/lagrange-3ds-security-test.3dsx port-report/
             sha256sum port-report/*.3dsx > port-report/SHA256SUMS
           ) 2>&1 | tee port-report/openssl-link.log
 
@@ -1180,6 +1190,8 @@ jobs:
           export ROM="$PWD/port-report/browser/lagrange.3dsx"
           export KEYBOARD_PROBE="$PWD/port-report/keyboard-probe.3dsx"
           export GRAPHICS_PROBE="$PWD/port-report/graphics-probe.3dsx"
+          export SECURITY_PROBE="$PWD/port-report/lagrange-3ds-security-test.3dsx"
+          test -s "$SECURITY_PROBE"
           test -s "$GRAPHICS_PROBE"
           test -s "$KEYBOARD_PROBE"
           test -s "$ROM"
@@ -1255,6 +1267,32 @@ jobs:
             OUT="$OUT/keyboard-probe" \
             /usr/bin/python3 "$GITHUB_WORKSPACE/port/3ds/keyboard-probe-host.py" \
             || echo "::warning::Independent keyboard probe did not pass; inspect its evidence"
+          # Run the actual ARM OpenSSL/TSD fault-injection and mTLS probe once
+          # on the newest emulator; do not use host OpenSSL as a substitute.
+          if test "$AZAHAR_VERSION" = 2127.0.1 && test "$LAGRANGE_GRAPHICS_MODE" = gpu; then
+            mkdir -p "$OUT/security-probe" "$XDG_CONFIG_HOME-security" "$XDG_DATA_HOME-security" "$XDG_CACHE_HOME-security"
+            cp -a "$XDG_CONFIG_HOME/." "$XDG_CONFIG_HOME-security/"
+            security_log="$XDG_DATA_HOME-security/azahar-emu/sdmc/3ds/lagrange/security-test.log"
+            env XDG_CONFIG_HOME="$XDG_CONFIG_HOME-security" XDG_DATA_HOME="$XDG_DATA_HOME-security" XDG_CACHE_HOME="$XDG_CACHE_HOME-security" LD_LIBRARY_PATH="$AZAHAR_LIBRARY_PATH" LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=xcb "$EMULATOR" "$SECURITY_PROBE" > "$OUT/security-probe/azahar-console.log" 2>&1 &
+            security_pid=$!
+            security_status=1
+            for i in $(seq 1 150); do
+              if test -f "$security_log" && grep -q '^SECURITY_PROBE ' "$security_log"; then
+                if grep -q '^SECURITY_PROBE PASS' "$security_log"; then security_status=0; fi
+                break
+              fi
+              if ! kill -0 "$security_pid" 2>/dev/null; then break; fi
+              sleep 1
+            done
+            if test -f "$security_log"; then cp "$security_log" "$OUT/security-probe/"; cat "$security_log"; fi
+            kill -TERM "$security_pid" 2>/dev/null || true
+            sleep 1
+            kill -KILL "$security_pid" 2>/dev/null || true
+            wait "$security_pid" 2>/dev/null || true
+            if test "$security_status" -ne 0; then echo "::error::ARM security probe failed"; fi
+          else
+            security_status=0
+          fi
           report_root="$OUT"
           config_root="$XDG_CONFIG_HOME"
           data_root="$XDG_DATA_HOME"
@@ -1342,7 +1380,7 @@ jobs:
           exit 1
           )
           # All scenarios are required. A failure in one must not mask another.
-          result=0
+          result="$security_status"
           for scenario in menu settings keyboard scroll navigation; do
             echo "::group::Acceptance: $scenario"
             set +e
