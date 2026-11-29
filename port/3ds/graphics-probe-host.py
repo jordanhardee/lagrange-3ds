@@ -44,11 +44,25 @@ for mode in ("CPU", "GPU"):
             shot = evidence / "screens.png"
             subprocess.run(["import", "-window", "root", str(shot)], check=True, timeout=5)
             with Image.open(shot) as image:
-                counts = image.convert("RGB").getcolors(image.width * image.height)
-            red = sum(n for n,(r,g,b) in counts if r > 150 and g < 80 and b < 100)
-            blue = sum(n for n,(r,g,b) in counts if b > 150 and r < 80 and g < 100)
-            if red < 30000 or blue < 25000:
-                raise RuntimeError(f"screen color assertion failed: red={red}, blue={blue}")
+                rgb = image.convert("RGB")
+                # Require dense colored rows, so stray desktop/UI pixels cannot
+                # pass. Check screen order in addition to total color coverage.
+                red_rows = []
+                blue_rows = []
+                red = blue = 0
+                for y in range(rgb.height):
+                    row = rgb.crop((0, y, rgb.width, y + 1)).getdata()
+                    rr = sum(1 for r,g,b in row if r > 150 and g < 80 and b < 100)
+                    bb = sum(1 for r,g,b in row if b > 150 and r < 80 and g < 100)
+                    red += rr
+                    blue += bb
+                    if rr >= 200:
+                        red_rows.append(y)
+                    if bb >= 160:
+                        blue_rows.append(y)
+            if (red < 30000 or blue < 25000 or len(red_rows) < 140 or
+                    len(blue_rows) < 140 or max(red_rows) >= min(blue_rows)):
+                raise RuntimeError(f"screen color/order assertion failed: red={red}, blue={blue}")
             print(f"Graphics {mode}: PASS (readback and visible output; red={red}, blue={blue})", flush=True)
             shutil.copyfile(proof, evidence / "proof.txt")
         except Exception as exc:
