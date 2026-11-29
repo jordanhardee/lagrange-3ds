@@ -199,6 +199,14 @@ static iBool activeClip_("""),
         setFlags_Widget(bottomBar, hidden_WidgetFlag | collapse_WidgetFlag, iFalse);
         setVisualOffset_Widget(bottomBar, 0, 0, 0);"""),
     ])
+    # Invalidation can precede texture allocation. Do not clear the window
+    # as though it were an unallocated list texture.
+    edit(root / "app/src/ui/listwidget.c", [
+        ("    iVisBufTexture *vbuf = &d->buffers[index];\n    const iListWidget *list = vbuf->user;",
+         """    iVisBufTexture *vbuf = &d->buffers[index];
+    if (!vbuf->texture) return;
+    const iListWidget *list = vbuf->user;"""),
+    ])
     edit(root / "app/src/ui/widget.c", [
         # Avoid speculative opaque-region culling for this unusual layout;
         # hidden/deferred widget semantics remain intact.

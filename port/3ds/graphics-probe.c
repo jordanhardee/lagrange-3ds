@@ -25,7 +25,9 @@ int main(int argc, char **argv) {
     (void)argc; (void)argv;
     SDL_Window *w = NULL;
     SDL_Renderer *r = NULL;
-    SDL_Texture *t = NULL;
+    SDL_Texture *t = NULL, *glyph = NULL, *atlas = NULL;
+    SDL_Surface *indexed = NULL, *stage = NULL;
+    SDL_Palette *palette = NULL;
     int result = 1;
     SDL_SetHint("LAGRANGE_3DS_DUALSCREEN", "1");
     REQUIRE(SDL_Init(SDL_INIT_VIDEO));
@@ -61,6 +63,33 @@ int main(int argc, char **argv) {
     REQUIRE(SDL_RenderTexture(r, t, NULL, &c));
     REQUIRE(pixel(r, 1,1,200,35,45) && pixel(r, 1,300,35,55,210) &&
             pixel(r, 25,25,70,80,90));
+    /* Model Lagrange's glyph upload: indexed white+alpha raster, palette
+       staging blit, ARGB target atlas, black tint, transparent compositing. */
+    Uint8 coverage[4] = { 0, 255, 0, 255 };
+    palette = SDL_CreatePalette(256);
+    REQUIRE(palette);
+    SDL_Color colors[256];
+    for (int i = 0; i < 256; i++) colors[i] = (SDL_Color){255,255,255,(Uint8)i};
+    REQUIRE(SDL_SetPaletteColors(palette, colors, 0, 256));
+    indexed = SDL_CreateSurfaceFrom(4, 1, SDL_PIXELFORMAT_INDEX8, coverage, 4);
+    stage = SDL_CreateSurface(4, 1, SDL_PIXELFORMAT_INDEX8);
+    REQUIRE(indexed && stage);
+    REQUIRE(SDL_SetSurfacePalette(indexed, palette) && SDL_SetSurfacePalette(stage, palette));
+    REQUIRE(SDL_SetSurfaceBlendMode(indexed, SDL_BLENDMODE_NONE) &&
+            SDL_SetSurfaceBlendMode(stage, SDL_BLENDMODE_NONE));
+    REQUIRE(SDL_BlitSurface(indexed, NULL, stage, NULL));
+    glyph = SDL_CreateTextureFromSurface(r, stage);
+    atlas = SDL_CreateTexture(r, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, 4, 1);
+    REQUIRE(glyph && atlas);
+    REQUIRE(SDL_SetTextureBlendMode(glyph, SDL_BLENDMODE_NONE) &&
+            SDL_SetRenderTarget(r, atlas) && SDL_RenderTexture(r, glyph, NULL, NULL));
+    REQUIRE(SDL_SetRenderTarget(r, NULL) &&
+            SDL_SetTextureBlendMode(atlas, SDL_BLENDMODE_BLEND) &&
+            SDL_SetTextureColorMod(atlas, 0, 0, 0));
+    const SDL_FRect glyphDst = {100,20,4,1};
+    REQUIRE(SDL_RenderTexture(r, atlas, NULL, &glyphDst));
+    REQUIRE(pixel(r,100,20,200,35,45) && pixel(r,101,20,0,0,0) &&
+            pixel(r,102,20,200,35,45) && pixel(r,103,20,0,0,0));
     REQUIRE(SDL_RenderPresent(r));
     FILE *flag = fopen("sdmc:/3ds/lagrange/gpu-present.enable","rb");
     const bool wantGPU = flag != NULL;
@@ -78,6 +107,11 @@ int main(int argc, char **argv) {
         gspWaitForVBlank();
     }
 done:
+    if (atlas) SDL_DestroyTexture(atlas);
+    if (glyph) SDL_DestroyTexture(glyph);
+    if (stage) SDL_DestroySurface(stage);
+    if (indexed) SDL_DestroySurface(indexed);
+    if (palette) SDL_DestroyPalette(palette);
     if (t) SDL_DestroyTexture(t);
     if (r) SDL_DestroyRenderer(r);
     if (w) SDL_DestroyWindow(w);

@@ -978,6 +978,8 @@ jobs:
           use_virtual_sd=true
           use_virtual_sd\default=false
           [System]
+          is_new_3ds=false
+          is_new_3ds\default=false
           lle_applets=false
           lle_applets\default=false
           [UI]
@@ -1081,6 +1083,8 @@ jobs:
               kill -0 "$pid"
               test -d "$XDG_DATA_HOME/azahar-emu/sdmc/3ds/lagrange/downloads"
               test -d "$XDG_DATA_HOME/azahar-emu/sdmc/3ds/lagrange/cache"
+              # Match the physical original 3DS XL, not Azahar's New 3DS default.
+              grep -Eq 'DEBUG_START schema/new3ds/mainPriority 1 0 [0-9]+' "$XDG_DATA_HOME/azahar-emu/sdmc/3ds/lagrange/debug.log"
               echo 'Guest reached dual-screen framebuffer update and created virtual SD storage.' | tee "$OUT/result.txt"
               if test "$LAGRANGE_GRAPHICS_MODE" = gpu; then
                 # Falling back to the CPU is allowed for users, but not a GPU test pass.
