@@ -1673,8 +1673,14 @@ iBool scrollOverflowWithIndicator_Widget(iWidget *d, int delta) {
     unfadeOverflowScrollIndicator_Widget_(d);
 #ifdef __3DS__
     extern void lagrange_3ds_debug(const char *, unsigned, unsigned, unsigned);
-    lagrange_3ds_debug("UI_OVERFLOW_SCROLL", (unsigned) (delta < 0),
-                       (unsigned) height_Widget(d), 0);
+    /* Avoid flushing SD diagnostics for every sampled drag movement. */
+    static uint64_t lastTrace;
+    const uint64_t now = SDL_GetTicks();
+    if (!lastTrace || now - lastTrace >= 100) {
+        lastTrace = now;
+        lagrange_3ds_debug("UI_OVERFLOW_SCROLL", (unsigned) (delta < 0),
+                           (unsigned) height_Widget(d), 0);
+    }
 #endif
     return iTrue;
 }
@@ -2408,6 +2414,18 @@ void drawChildren_Widget(const iWidget *d) {
         const iWidget *child = constAs_Widget(i.object);
         if (~child->flags & keepOnTop_WidgetFlag && ~child->flags2 & deferredDraw_WidgetFlag2 &&
             isDrawn_Widget_(child)) {
+#ifdef __3DS__
+            /* Long on-top menus draw into the touchscreen clip, not a full
+               content-sized texture. Skip entirely hidden rows before asking
+               their label/image renderers to rasterize. */
+            if (!d->drawBuf && (d->flags & keepOnTop_WidgetFlag) &&
+                (d->flags & overflowScrollable_WidgetFlag) &&
+                class_Widget(d) == &Class_Widget &&
+                isEmpty_Rect(intersect_Rect(bounds_Widget(child),
+                                            overflowVisibleRect_Widget_(d)))) {
+                continue;
+            }
+#endif
             incrementDrawCount_(child);
             class_Widget(child)->draw(child);
             if (child == dropTarget) {

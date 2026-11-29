@@ -150,6 +150,9 @@ iRect safeRect_Root(const iRoot *d) {"""),
          """    /* Long menus start at the touch viewport's top and use the existing
        overflow scroller. Short menus are anchored to the bottom edge. */
     d->overflowTopMargin = 0;
+    /* An offscreen texture of the entire long menu is invalidated on every
+       scroll and wastes CPU rasterization and heap on old 3DS. */
+    setDrawBufferEnabled_Widget(d, height_Widget(d) <= height_Rect(rootRect));
     setFlags_Widget(d, focusRoot_WidgetFlag | overflowScrollable_WidgetFlag, iTrue);
     d->rect.pos = windowToLocal_Widget(d, init_I2(rootRect.pos.x,
         iMax(top_Rect(rootRect), bottom_Rect(rootRect) - height_Widget(d))));
