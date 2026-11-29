@@ -44,6 +44,7 @@ jobs:
           test "$(git -C /tmp/SDL3 rev-parse HEAD)" = f00dc919ca35b9756316e86c4777392de442f9b2
           python3 port/3ds/handheld-ui.py sdl /tmp/SDL3
           python3 port/3ds/runtime.py sdl /tmp/SDL3
+          python3 port/3ds/graphics.py sdl /tmp/SDL3
           git -C /tmp/SDL3 diff > port-report/sdl3-dualscreen.patch
           cmake -S /tmp/SDL3 -B /tmp/sdl-build \
             -DCMAKE_TOOLCHAIN_FILE="$DEVKITPRO/cmake/3DS.cmake" \
@@ -108,6 +109,26 @@ jobs:
           test -s /tmp/smoke-build/lagrange-3ds-smoke.3dsx
           cp /tmp/smoke-build/lagrange-3ds-smoke.3dsx port-report/
           sha256sum port-report/*.3dsx > port-report/SHA256SUMS
+
+      - name: Build render-target and GPU presentation regression probe
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/graphics-probe
+          cat > /tmp/graphics-probe/CMakeLists.txt <<'EOF'
+          cmake_minimum_required(VERSION 3.15)
+          project(GraphicsProbe C)
+          find_package(SDL3 CONFIG REQUIRED)
+          add_executable(graphics-probe "$ENV{GITHUB_WORKSPACE}/port/3ds/graphics-probe.c"
+                                        "$ENV{GITHUB_WORKSPACE}/port/3ds/gpu-present.c")
+          target_link_libraries(graphics-probe PRIVATE SDL3::SDL3 citro2d citro3d ctru)
+          ctr_generate_smdh(OUTPUT graphics.smdh NAME "Graphics Regression"
+            DESCRIPTION "Render-target, clipping and GPU test" AUTHOR "Lagrange 3DS project")
+          ctr_create_3dsx(graphics-probe SMDH graphics.smdh)
+          EOF
+          cmake -S /tmp/graphics-probe -B /tmp/graphics-probe-build \
+            -DCMAKE_TOOLCHAIN_FILE="$DEVKITPRO/cmake/3DS.cmake" -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/graphics-probe-build --parallel 2
+          cp /tmp/graphics-probe-build/graphics-probe.3dsx port-report/
 
       - name: Build independent libctru software keyboard probe
         run: |
@@ -813,6 +834,7 @@ jobs:
           PY
             python3 port/3ds/handheld-ui.py app .
             python3 port/3ds/runtime.py app .
+            python3 port/3ds/graphics.py app .
             git diff -- app > port-report/lagrange-handheld-ui.patch
             # Add static transitive dependencies explicitly, without rewriting
             # desktop library names or adding unresolved host libraries.
@@ -825,7 +847,9 @@ jobs:
               find_package(PNG REQUIRED)
               find_package(BZip2 REQUIRED)
               target_link_libraries(app PUBLIC PNG::PNG BZip2::BZip2)
-              target_sources(app PRIVATE "${CMAKE_SOURCE_DIR}/port/3ds/pthread-tls.c")
+              target_sources(app PRIVATE "${CMAKE_SOURCE_DIR}/port/3ds/pthread-tls.c"
+                                         "${CMAKE_SOURCE_DIR}/port/3ds/gpu-present.c")
+              target_link_libraries(app PRIVATE citro2d citro3d ctru)
               target_link_options(app PRIVATE
                   -Wl,--wrap=threadCreate -Wl,--wrap=threadExit
                   -Wl,-u,__syscall_tls_create -Wl,-u,__syscall_tls_set
@@ -930,6 +954,8 @@ jobs:
           sudo apt-get install -y xvfb xauth libgl1-mesa-dri libegl1 libopengl0 libglx0 libvulkan1 mesa-vulkan-drivers libxcb-cursor0 libxkbcommon-x11-0 libxcb-xkb1 libxcb-icccm4 libxcb-keysyms1 libxcb-xinerama0 libxcb-randr0 libxcb-shape0 libxcb-xfixes0 libjack-jackd2-0 libpulse0 libasound2t64 imagemagick xdotool python3-pil
           export ROM="$PWD/port-report/browser/lagrange.3dsx"
           export KEYBOARD_PROBE="$PWD/port-report/keyboard-probe.3dsx"
+          export GRAPHICS_PROBE="$PWD/port-report/graphics-probe.3dsx"
+          test -s "$GRAPHICS_PROBE"
           test -s "$KEYBOARD_PROBE"
           test -s "$ROM"
           sha256sum "$ROM" > "$OUT/browser.sha256"
@@ -988,6 +1014,8 @@ jobs:
           /usr/bin/python3 -c 'import ssl, PIL; print(ssl.OPENSSL_VERSION); print("Pillow", PIL.__version__)' | tee "$OUT/fixture-python-version.txt"
           xvfb-run -a -s '-screen 0 1280x1024x24' bash <<'SCRIPT'
           set -euo pipefail
+          graphics_status=0
+          /usr/bin/python3 "$GITHUB_WORKSPACE/port/3ds/graphics-probe-host.py" || graphics_status=$?
           # Independent comparison; never treat it as a browser acceptance pass.
           mkdir -p "$OUT/keyboard-probe"
           mkdir -p "$XDG_CONFIG_HOME-probe"
@@ -1006,6 +1034,7 @@ jobs:
             # before stopping it and never wait indefinitely on that dialog.
             find "$XDG_DATA_HOME" -name azahar_log.txt -exec cp {} "$OUT/azahar_log.txt" \; || true
             find "$XDG_DATA_HOME" -name startup.log -exec cp {} "$OUT/guest-startup.log" \; || true
+            find "$XDG_DATA_HOME" -name debug.log -exec cp {} "$OUT/guest-debug.log" \; || true
             find "$XDG_DATA_HOME" -maxdepth 6 -type d > "$OUT/virtual-sd-directories.txt" || true
             kill -TERM "$pid" 2>/dev/null || true
             sleep 1
@@ -1043,6 +1072,7 @@ jobs:
               test -d "$XDG_DATA_HOME/azahar-emu/sdmc/3ds/lagrange/cache"
               echo 'Guest reached dual-screen framebuffer update and created virtual SD storage.' | tee "$OUT/result.txt"
               /usr/bin/python3 "$GITHUB_WORKSPACE/port/3ds/emulator-session.py" "$pid"
+              test "$graphics_status" -eq 0
               exit 0
             fi
             sleep 1
