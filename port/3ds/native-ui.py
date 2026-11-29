@@ -501,9 +501,6 @@ static void ticker_Gamepad_(void *context) {"""),
                             !cmp_String(id_Widget(overlay), "sidebar2"))) {
                 postCommand_Widget(overlay, "sidebar.toggle noanim:1");
             }
-            else if (overlay && !cmp_String(id_Widget(overlay), "prefs")) {
-                emulateKeyPress_Window(d->window, SDLK_ESCAPE, 0);
-            }
             else if (overlay || isInputFocused_()) emulateKeyPress_Window(d->window, SDLK_ESCAPE, 0);
             else if (d->panelFocus) { d->panelFocus = iFalse; setFocus_Widget(NULL); }
             else postCommand_Root(root, "navigate.back");

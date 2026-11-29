@@ -1042,6 +1042,7 @@ jobs:
           data_root="$XDG_DATA_HOME"
           cache_root="$XDG_CACHE_HOME"
           run_case() (
+          set -euo pipefail
           export ACCEPTANCE_CASE="$1"
           export OUT="$report_root/$1"
           export XDG_CONFIG_HOME="$config_root-$1"

@@ -309,7 +309,10 @@ def session():
             press("s", 0.35)
             wait_for(lambda: guest_count("UI_MENU_CLOSED") > closed,
                      "Physical B did not close menu", 15)
-            screenshot("01-menu-closed")
+            def menu_dismissed():
+                shot = screenshot("01-menu-closed")
+                return shot if difference(initial.crop(bottom_rect), shot.crop(bottom_rect)) < 0.035 else None
+            wait_for(menu_dismissed, "Menu close event did not restore the lower screen", 10)
             record(current, "pass", "Touch opened menu on lower LCD only; B dismissed it")
 
         elif scenario == "settings":
@@ -336,14 +339,19 @@ def session():
             press("a", 0.25)
             wait_for(lambda: guest_count("UI_SETTINGS_SHOWN") > settings_before,
                      "A did not open Settings", 12)
-            settings = screenshot("01-settings")
+            def settings_visible():
+                shot = screenshot("01-settings")
+                return shot if difference(initial.crop(bottom_rect), shot.crop(bottom_rect)) > 0.02 else None
+            settings = wait_for(settings_visible, "Settings opened without a visible lower-screen change", 10)
             if difference(initial.crop(top), settings.crop(top)) > 0.025:
                 raise AssertionError("Settings obscured upper document")
             closed = guest_count("UI_SETTINGS_CLOSED")
             press("s", 0.35)
             wait_for(lambda: guest_count("UI_SETTINGS_CLOSED") > closed,
                      "Physical B did not close Settings", 15)
-            screenshot("01-settings-closed")
+            wait_for(lambda: difference(screenshot("01-settings-closed").crop(bottom_rect),
+                                        initial.crop(bottom_rect)) < 0.035,
+                     "Settings close event did not restore lower screen", 10)
             record(current, "pass", "D-pad and A opened Settings within touchscreen; B dismissed it")
 
         elif scenario == "keyboard":
