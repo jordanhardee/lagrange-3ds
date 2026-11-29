@@ -176,9 +176,12 @@ def keyboard_box(img, top):
     return None
 
 def open_keyboard(top, bottom, name):
+    before = guest_count("LAGRANGE_3DS_SWKBD_OPEN")
     click(bottom[0] + 100, bottom[1] + 23)
+    wait_for(lambda: guest_count("LAGRANGE_3DS_SWKBD_OPEN") > before,
+             "Guest did not request native keyboard (check host modal dialogs)", 15)
     box = wait_for(lambda: keyboard_box(screenshot(name), top),
-                   "Touching address bar did not open the Qt software keyboard", 12)
+                   "Guest requested keyboard but Qt dialog not found", 15)
     print(f"Keyboard bounds: {box}; focused window: {focus()}", flush=True)
     return box
 
@@ -321,7 +324,7 @@ def session():
             # menu focus is independent of mouse position and the upper LCD
             # stays unchanged through the resulting settings sheet.
             focus_before = guest_count("UI_SETTINGS_FOCUS")
-            settings_before = guest_count("UI_SETTINGS_SHOWN")
+            settings_before = guest_count("UI_SETTINGS_READY")
             menu_before = guest_count("UI_MENU_OPEN")
             click(bottom[0] + 288, bottom[1] + 225)
             try:
@@ -336,19 +339,33 @@ def session():
                 time.sleep(0.25)
             wait_for(lambda: guest_count("UI_SETTINGS_FOCUS") > focus_before,
                      "D-pad did not focus Settings", 5)
-            press("a", 0.25)
-            wait_for(lambda: guest_count("UI_SETTINGS_SHOWN") > settings_before,
-                     "A did not open Settings", 12)
+            menu_frame = screenshot("01-settings-menu")
+            press("a", 0.35)
+            # Wait for real Settings, not merely a change from startup.
+            wait_for(lambda: guest_count("UI_SETTINGS_READY") > settings_before,
+                     "A did not complete Settings initialization", 20)
             def settings_visible():
                 shot = screenshot("01-settings")
-                return shot if difference(initial.crop(bottom_rect), shot.crop(bottom_rect)) > 0.02 else None
-            settings = wait_for(settings_visible, "Settings opened without a visible lower-screen change", 10)
+                return shot if (difference(initial.crop(bottom_rect), shot.crop(bottom_rect)) > 0.02 and
+                                difference(menu_frame.crop(bottom_rect), shot.crop(bottom_rect)) > 0.05) else None
+            settings = wait_for(settings_visible, "Settings opened without replacing the menu", 20)
+            # Give the guest a full input-poll opportunity after presenting the new sheet.
+            time.sleep(1.0)
+            settings = screenshot("01-settings")
             if difference(initial.crop(top), settings.crop(top)) > 0.025:
                 raise AssertionError("Settings obscured upper document")
             closed = guest_count("UI_SETTINGS_CLOSED")
-            press("s", 0.35)
+            b_received = guest_count("PAD_BUTTON 0 ")
+            # Hold the physical B key until the guest observes it (bounded).
+            # No repeated press after delivery: avoid accidental browser Back.
+            run("xdotool", "keydown", "s")
+            try:
+                wait_for(lambda: guest_count("PAD_BUTTON 0 ") > b_received,
+                         "Physical B was not delivered to the guest", 8)
+            finally:
+                run("xdotool", "keyup", "s")
             wait_for(lambda: guest_count("UI_SETTINGS_CLOSED") > closed,
-                     "Physical B did not close Settings", 15)
+                     "Guest received B but did not dismiss Settings", 20)
             wait_for(lambda: difference(screenshot("01-settings-closed").crop(bottom_rect),
                                         initial.crop(bottom_rect)) < 0.035,
                      "Settings close event did not restore lower screen", 10)
@@ -382,12 +399,24 @@ def session():
             if scenario == "scroll":
                 current = "circle_pad"
                 # Azahar defaults: Arrow keys = Circle Pad, T/G/F/H = D-pad.
-                started = guest_count("PAD_AXIS 1 ")
-                press("Down", 1.8)
-                wait_for(lambda: guest_count("PAD_AXIS 1 ") > started, "Circle Pad axis not received by guest", 10)
-                scrolled = changed_page(top, alpha, "05-scrolled")
-                press("Up", 3.0)
-                restored_page(top, alpha, "06-scroll-restored")
+                started = guest_count("PAD_AXIS 1 1 ")
+                run("xdotool", "keydown", "Down")
+                try:
+                    wait_for(lambda: guest_count("PAD_AXIS 1 1 ") > started,
+                             "Circle Pad down axis not received by guest", 10)
+                    scrolled = changed_page(top, alpha, "05-scrolled")
+                finally:
+                    run("xdotool", "keyup", "Down")
+                # The release may already have been observed; allow a short settle.
+                time.sleep(0.5)
+                started = guest_count("PAD_AXIS 1 0 ")
+                run("xdotool", "keydown", "Up")
+                try:
+                    wait_for(lambda: guest_count("PAD_AXIS 1 0 ") > started,
+                             "Circle Pad up axis not received by guest", 10)
+                    restored_page(top, alpha, "06-scroll-restored")
+                finally:
+                    run("xdotool", "keyup", "Up")
                 record(current, "pass", f"Scroll moved {difference(alpha, scrolled):.1%} of upper-screen pixels and returned")
 
             else:

@@ -77,6 +77,12 @@ iRect safeRect_Root(const iRoot *d) {"""),
          """    iWidget *dlg = makePreferences_Widget();
     lagrange_3ds_debug("UI_SETTINGS_SHOWN", (unsigned)left_Rect(bounds_Widget(dlg)),
                        (unsigned)top_Rect(bounds_Widget(dlg)), (unsigned)height_Widget(dlg));"""),
+        ("    if (isPointerHidden_Gamepad(gamepad_App())) {\n        setFocus_Widget(findFocusable_Widget(dlg, forward_WidgetFocusDir));\n    }\n}",
+         """    if (isPointerHidden_Gamepad(gamepad_App())) {
+        setFocus_Widget(findFocusable_Widget(dlg, forward_WidgetFocusDir));
+    }
+    lagrange_3ds_debug("UI_SETTINGS_READY", 0, 0, 0);
+}"""),
         ('        setupSheetTransition_Mobile(d, dialogTransitionDir_Widget(d));',
          '''        lagrange_3ds_debug("UI_SETTINGS_CLOSED", 0, 0, 0);
         setupSheetTransition_Mobile(d, dialogTransitionDir_Widget(d));'''),
@@ -260,6 +266,7 @@ void    scrollBy_3ds_DocumentWidget              (iDocumentWidget *, int pixels)
     else {
         stop_Anim(&d->view->scrollY.pos);
         immediateScroll_DocumentView(d->view, pixels);
+        refresh_Widget(d);
     }
 }
 
@@ -398,6 +405,30 @@ static iWidget *controlScope_3ds_(iRoot *root) {
     return findChild_Widget(root->widget, "toolbar");
 }
 
+static void scrollDelta_3ds_(iGamepad *d, int delta) {
+    if (!d->window || !delta) return;
+    iRoot *root = root_Gamepad_(d);
+    if (!root || !root->widget) return;
+    iWidget *scope = overlay_3ds_(root);
+    if (scope) {
+        if (!cmp_String(id_Widget(scope), "sidebar") ||
+            !cmp_String(id_Widget(scope), "sidebar2")) {
+            scrollOffset_ListWidget(list_SidebarWidget((iSidebarWidget *)scope), delta);
+        }
+        else {
+            iWidget *scrollable = focus_Widget();
+            if (!within_3ds_(scrollable, scope)) scrollable = firstFocus_3ds_(scope);
+            if (scrollable) scrollable = findOverflowScrollable_Widget(scrollable);
+            if (!within_3ds_(scrollable, scope) && (scope->flags & overflowScrollable_WidgetFlag))
+                scrollable = scope;
+            if (within_3ds_(scrollable, scope)) scrollOverflow_Widget(scrollable, -delta);
+        }
+    }
+    else {
+        scrollBy_3ds_DocumentWidget(document_Root(root), delta);
+    }
+}
+
 static void ticker_Gamepad_(void *context) {"""),
         ("    d->pointerTexture = makeTextureFromImageData_Window(d->window, &imagePointer_Resources);",
          "    d->pointerTexture = NULL; /* no virtual pointer texture */"),
@@ -419,27 +450,7 @@ static void ticker_Gamepad_(void *context) {"""),
     d->scrollAccum += d->scrollSpeed * 180.0f * gap_UI * elapsed;
     const int delta = (int)d->scrollAccum;
     if (delta) {
-        iRoot *root = root_Gamepad_(d);
-        iWidget *scope = overlay_3ds_(root);
-        if (scope) {
-            if (!cmp_String(id_Widget(scope), "sidebar") ||
-                !cmp_String(id_Widget(scope), "sidebar2")) {
-                scrollOffset_ListWidget(list_SidebarWidget((iSidebarWidget *)scope), delta);
-            }
-            else {
-                iWidget *scrollable = focus_Widget();
-                if (!within_3ds_(scrollable, scope)) scrollable = firstFocus_3ds_(scope);
-                if (scrollable) scrollable = findOverflowScrollable_Widget(scrollable);
-                if (!within_3ds_(scrollable, scope) && (scope->flags & overflowScrollable_WidgetFlag))
-                    scrollable = scope;
-                if (within_3ds_(scrollable, scope)) scrollOverflow_Widget(scrollable, -delta);
-            }
-        }
-        else {
-            /* Do not post a synthetic wheel event into the global queue:
-               direct dispatch is deterministic in CPU and GPU modes. */
-            scrollBy_3ds_DocumentWidget(document_Root(root), delta);
-        }
+        scrollDelta_3ds_(d, delta);
         d->scrollAccum -= delta;
     }
     addTicker_Gamepad_(d);
@@ -457,9 +468,19 @@ static void ticker_Gamepad_(void *context) {"""),
             const float n = event->gaxis.value / (float)SDL_JOYSTICK_AXIS_MAX;
             const float previous = d->scrollSpeed;
             d->scrollSpeed = fabsf(n) < 0.15f ? 0 : n * fabsf(n);
-            if ((previous == 0) != (d->scrollSpeed == 0))
+            const iBool began = d->scrollSpeed != 0 &&
+                                (previous == 0 || (previous > 0) != (d->scrollSpeed > 0));
+            if ((previous == 0) != (d->scrollSpeed == 0) || began)
                 lagrange_3ds_debug("PAD_AXIS", d->scrollSpeed != 0, n > 0, 0);
             d->isScrollCancelled = iFalse;
+            if (began) {
+                /* A queued deflect + release can be drained before the first ticker.
+                   Apply one bounded proportional step now; repeat only while held. */
+                const int first = iMax(1, (int)(fabsf(d->scrollSpeed) * 42.0f));
+                scrollDelta_3ds_(d, d->scrollSpeed > 0 ? first : -first);
+                lagrange_3ds_debug("PAD_SCROLL_FIRST", first, n > 0, 0);
+                d->scrollAccum = 0;
+            }
             if (d->scrollSpeed) addTicker_Gamepad_(d);
             else d->scrollAccum = 0;
         }
@@ -500,6 +521,10 @@ static void ticker_Gamepad_(void *context) {"""),
             if (overlay && (!cmp_String(id_Widget(overlay), "sidebar") ||
                             !cmp_String(id_Widget(overlay), "sidebar2"))) {
                 postCommand_Widget(overlay, "sidebar.toggle noanim:1");
+            }
+            else if (overlay && !cmp_String(id_Widget(overlay), "prefs")) {
+                /* Match the visible Back control, including nested settings panels. */
+                postCommand_Widget(overlay, "panel.close");
             }
             else if (overlay || isInputFocused_()) emulateKeyPress_Window(d->window, SDLK_ESCAPE, 0);
             else if (d->panelFocus) { d->panelFocus = iFalse; setFocus_Widget(NULL); }

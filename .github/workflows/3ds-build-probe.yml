@@ -974,6 +974,8 @@ jobs:
           mkdir -p "$XDG_CONFIG_HOME/azahar-emu" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
           cat > "$XDG_CONFIG_HOME/azahar-emu/qt-config.ini" <<'INI'
           [Miscellaneous]
+          check_for_update_on_start=false
+          check_for_update_on_start\default=false
           log_filter=*:Info Debug.Emulated:Debug Service.APT:Debug Service.GSP:Debug Applet.SWKBD:Debug
           log_filter\default=false
           [Data Storage]
