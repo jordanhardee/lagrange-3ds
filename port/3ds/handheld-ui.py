@@ -2,9 +2,9 @@
 """Experimental 3DS dual-display adapter for the pinned SDL3/Lagrange sources.
 
 Use one logical canvas to preserve Lagrange's widget hierarchy, renderer,
-theme and popup behavior. The top viewport is 400x240; the lower 400x300
-logical viewport is presented at 320x240 (uniform 0.8 scaling). Touch
-coordinates are mapped back to the same canvas. Only the browser opts in.
+theme and popup behavior. The canvas is 400x480, with a 400x240 upper
+viewport and a centered 320x240 lower viewport (x=40..359). Both are
+presented pixel-for-pixel. Touch maps directly to the lower viewport.
 All changes are checked against the pinned source before being applied.
 """
 import sys
@@ -24,10 +24,10 @@ def sdl(root):
          """    internal->touch_display = SDL_GetHintBoolean("LAGRANGE_3DS_DUALSCREEN", false)
         ? internal->top_display : AddN3DSDisplay(GFX_BOTTOM);"""),
         ("\n    mode.h = GSP_SCREEN_WIDTH;\n    mode.refresh_rate",
-         """\n    mode.h = SDL_GetHintBoolean("LAGRANGE_3DS_DUALSCREEN", false) ? 540 : GSP_SCREEN_WIDTH;
+         """\n    mode.h = SDL_GetHintBoolean("LAGRANGE_3DS_DUALSCREEN", false) ? 480 : GSP_SCREEN_WIDTH;
     mode.refresh_rate"""),
         ("        mode.h = GSP_SCREEN_WIDTH;\n        mode.refresh_rate",
-         """        mode.h = SDL_GetHintBoolean("LAGRANGE_3DS_DUALSCREEN", false) ? 540 : GSP_SCREEN_WIDTH;
+         """        mode.h = SDL_GetHintBoolean("LAGRANGE_3DS_DUALSCREEN", false) ? 480 : GSP_SCREEN_WIDTH;
         mode.refresh_rate"""),
         ("    for (i = 0; i < SDL_arraysize(format_map); i++) {",
          """    for (i = 0; i < SDL_arraysize(format_map); i++) {
@@ -41,7 +41,7 @@ def sdl(root):
     edit(fb, [
         ("    // Get the N3DS internal framebuffer and its size",
          """    if (SDL_GetHintBoolean("LAGRANGE_3DS_DUALSCREEN", false)) {
-        if (surface->w != 400 || surface->h != 540 ||
+        if (surface->w != 400 || surface->h != 480 ||
             surface->format != SDL_PIXELFORMAT_RGBA8888) {
             return SDL_SetError("Invalid dual-screen canvas: %dx%d", surface->w, surface->h);
         }
@@ -53,10 +53,10 @@ def sdl(root):
             if (!dst || fbw != 240 || fbh != cols)
                 return SDL_SetError("Unexpected 3DS framebuffer dimensions");
             for (int y = 0; y < 240; ++y) {
-                const int sy = top + (screen == GFX_TOP ? y : y * 5 / 4);
+                const int sy = top + y;
                 const u32 *src = (const u32 *)((const u8 *)surface->pixels + sy * surface->pitch);
                 for (int x = 0; x < cols; ++x) {
-                    const int sx = screen == GFX_TOP ? x : x * 5 / 4;
+                    const int sx = screen == GFX_TOP ? x : x + 40;
                     dst[GetDestOffset(x, y, fbw)] = src[sx];
                 }
             }
@@ -76,8 +76,10 @@ def sdl(root):
     if (pressed) {
         last_x = touch.px * TOUCHSCREEN_SCALE_X;
         last_y = touch.py * TOUCHSCREEN_SCALE_Y;
-        if (SDL_GetHintBoolean("LAGRANGE_3DS_DUALSCREEN", false))
-            last_y = (240.0f + last_y * 299.0f) / 539.0f;
+        if (SDL_GetHintBoolean("LAGRANGE_3DS_DUALSCREEN", false)) {
+            last_x = (40.0f + SDL_min(touch.px, 319)) / 400.0f;
+            last_y = (240.0f + SDL_min(touch.py, 239)) / 480.0f;
+        }
     }"""),
         ("                      touch.px * TOUCHSCREEN_SCALE_X,\n                      touch.py * TOUCHSCREEN_SCALE_Y,",
          "                      last_x, last_y,"),
@@ -100,7 +102,7 @@ def app(root):
         ('    return SDL_CreateWindow("", width_Rect(rect), height_Rect(rect), flags);',
          """#ifdef __3DS__
     if (d->type == main_WindowType) {
-        return SDL_CreateWindow("", 400, 540, SDL_WINDOW_FULLSCREEN);
+        return SDL_CreateWindow("", 400, 480, SDL_WINDOW_FULLSCREEN);
     }
 #endif
     return SDL_CreateWindow("", width_Rect(rect), height_Rect(rect), flags);"""),

@@ -11,7 +11,7 @@
 #include <string.h>
 
 #define TEX_W 512u
-#define TEX_H 1024u
+#define TEX_H 512u
 #define STAGING_BYTES (TEX_W * TEX_H * sizeof(u32))
 static bool checked, enabled, c3d, c2d, textureReady, active;
 static C3D_Tex texture;
@@ -79,7 +79,7 @@ int lagrange_3ds_gpu_present(const void *pixels, int pitch) {
     }
     /* GPU converts linear RGBA8 to tiled RGB8. Texture dimensions and
        pitch satisfy power-of-two and transfer alignment requirements. */
-    for (unsigned y = 0; y < 540; ++y)
+    for (unsigned y = 0; y < 480; ++y)
         memcpy(staging + y * TEX_W, (const u8 *)pixels + y * (size_t)pitch, 400 * sizeof(u32));
     if (R_FAILED(GSPGPU_FlushDataCache(staging, STAGING_BYTES))) {
         trace("GPU_UPLOAD_FLUSH_FAILED");
@@ -98,15 +98,15 @@ int lagrange_3ds_gpu_present(const void *pixels, int pitch) {
         .right = 400.0f / TEX_W, .bottom = 1 - 240.0f / TEX_H
     };
     static const Tex3DS_SubTexture bottom = {
-        .width = 400, .height = 300, .left = 0, .top = 1 - 240.0f / TEX_H,
-        .right = 400.0f / TEX_W, .bottom = 1 - 540.0f / TEX_H
+        .width = 320, .height = 240, .left = 40.0f / TEX_W, .top = 1 - 240.0f / TEX_H,
+        .right = 360.0f / TEX_W, .bottom = 1 - 480.0f / TEX_H
     };
     C2D_TargetClear(topTarget, C2D_Color32(0,0,0,255));
     C2D_SceneBegin(topTarget);
     const bool topOK = C2D_DrawImageAt((C2D_Image){ &texture, &top }, 0, 0, 0.5f, NULL, 1, 1);
     C2D_TargetClear(bottomTarget, C2D_Color32(0,0,0,255));
     C2D_SceneBegin(bottomTarget);
-    const bool bottomOK = C2D_DrawImageAt((C2D_Image){ &texture, &bottom }, 0, 0, 0.5f, NULL, 0.8f, 0.8f);
+    const bool bottomOK = C2D_DrawImageAt((C2D_Image){ &texture, &bottom }, 0, 0, 0.5f, NULL, 1, 1);
     C3D_FrameEnd(0);
     return topOK && bottomOK ? 1 : -1;
 }

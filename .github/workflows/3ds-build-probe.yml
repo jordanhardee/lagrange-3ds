@@ -836,6 +836,7 @@ jobs:
             python3 port/3ds/runtime.py app .
             python3 port/3ds/graphics.py app .
             python3 port/3ds/memory-render.py .
+            python3 port/3ds/native-ui.py .
             git diff -- app > port-report/lagrange-handheld-ui.patch
             # Add static transitive dependencies explicitly, without rewriting
             # desktop library names or adding unresolved host libraries.

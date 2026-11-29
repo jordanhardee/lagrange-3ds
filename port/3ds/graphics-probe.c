@@ -31,7 +31,7 @@ int main(int argc, char **argv) {
     int result = 1;
     SDL_SetHint("LAGRANGE_3DS_DUALSCREEN", "1");
     REQUIRE(SDL_Init(SDL_INIT_VIDEO));
-    w = SDL_CreateWindow("3DS graphics regression", 400, 540, SDL_WINDOW_FULLSCREEN);
+    w = SDL_CreateWindow("3DS graphics regression", 400, 480, SDL_WINDOW_FULLSCREEN);
     REQUIRE(w);
     r = SDL_CreateRenderer(w, "software");
     REQUIRE(r);
@@ -48,7 +48,7 @@ int main(int argc, char **argv) {
     SDL_Event ev = {0};
     ev.type = SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED;
     ev.window.windowID = SDL_GetWindowID(w);
-    ev.window.data1 = 400; ev.window.data2 = 540;
+    ev.window.data1 = 400; ev.window.data2 = 480;
     REQUIRE(SDL_PushEvent(&ev));
     REQUIRE(SDL_SetRenderClipRect(r, NULL));
     REQUIRE(color(r, 70,80,90) && SDL_RenderClear(r));
@@ -57,11 +57,11 @@ int main(int argc, char **argv) {
     REQUIRE(SDL_SetRenderViewport(r, NULL) && SDL_SetRenderClipRect(r, NULL));
     REQUIRE(pixel(r, 4, 4, 10,20,30));
     REQUIRE(SDL_SetTextureBlendMode(t, SDL_BLENDMODE_NONE));
-    const SDL_FRect a = {0,0,400,240}, b = {0,240,400,300}, c = {20,20,32,32};
+    const SDL_FRect a = {0,0,400,240}, b = {40,240,320,240}, c = {20,20,32,32};
     REQUIRE(color(r, 200,35,45) && SDL_RenderFillRect(r, &a));
     REQUIRE(color(r, 35,55,210) && SDL_RenderFillRect(r, &b));
     REQUIRE(SDL_RenderTexture(r, t, NULL, &c));
-    REQUIRE(pixel(r, 1,1,200,35,45) && pixel(r, 1,300,35,55,210) &&
+    REQUIRE(pixel(r, 1,1,200,35,45) && pixel(r, 40,300,35,55,210) && pixel(r, 39,300,10,20,30) && pixel(r, 360,300,10,20,30) &&
             pixel(r, 25,25,70,80,90));
     /* Model Lagrange's glyph upload: indexed white+alpha raster, palette
        staging blit, ARGB target atlas, black tint, transparent compositing. */
