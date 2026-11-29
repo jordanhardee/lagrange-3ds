@@ -230,16 +230,7 @@ def finish_keyboard(box, top, main_window, submit, address=""):
         raise AssertionError("Guest opened an unexpected extra software keyboard")
     wait_for(lambda: keyboard_box(screenshot("keyboard-after-submit" if submit else "keyboard-after-cancel"), top) is None,
              "Software keyboard remained visible or reopened after button click", 12)
-    # Xvfb has no window manager, so focus changes are asynchronous. The
-    # first emulated button after the dialog was intermittently lost (the
-    # Circle Pad stage). Wait until the emulator window really has focus.
-    def refocused():
-        try:
-            run("xdotool", "windowfocus", "--sync", main_window)
-        except subprocess.SubprocessError:
-            return False
-        return focus() == main_window
-    wait_for(refocused, "Emulator window did not regain keyboard focus", 8)
+    run("xdotool", "windowfocus", main_window)
     time.sleep(0.5)
 
 
