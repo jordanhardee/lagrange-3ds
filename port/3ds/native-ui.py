@@ -326,8 +326,8 @@ static iWidget *overlay_3ds_(iRoot *root) {
             (w->flags & focusRoot_WidgetFlag || w->flags2 & sheet_WidgetFlag2) &&
             !isEmpty_Rect(intersect_Rect(bounds_Widget(w), panelRect_3ds_Root(root)))) return w;
     }
-    iReverseConstForEach(ObjectList, i, children_Widget(root->widget)) {
-        iWidget *w = i.object;
+    iReverseForEach(ObjectList, child, children_Widget(root->widget)) {
+        iWidget *w = child.object;
         if (isVisible_Widget(w) && !isDisabled_Widget(w) &&
             !(w->flags & destroyPending_WidgetFlag) &&
             ((w->flags2 & sheet_WidgetFlag2) || !cmp_String(id_Widget(w), "sidebar") ||
@@ -346,8 +346,8 @@ static iWidget *firstFocus_3ds_(iWidget *w) {
     if (!w || !isVisible_Widget(w) || isDisabled_Widget(w) ||
         (w->flags & destroyPending_WidgetFlag)) return NULL;
     if (w->flags & focusable_WidgetFlag) return w;
-    iConstForEach(ObjectList, i, children_Widget(w)) {
-        iWidget *f = firstFocus_3ds_(i.object);
+    iForEach(ObjectList, child, children_Widget(w)) {
+        iWidget *f = firstFocus_3ds_(child.object);
         if (f) return f;
     }
     return NULL;
