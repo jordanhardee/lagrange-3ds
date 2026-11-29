@@ -85,6 +85,12 @@ iRect safeRect_Root(const iRoot *d) {"""),
         setFont_LabelWidget(closeButton, uiLabelBold_FontId);"""),
         ("    setButtonFont_SidebarWidget(d, isPhone ? uiLabelBig_FontId : uiLabel_FontId);",
          "    setButtonFont_SidebarWidget(d, uiLabel_FontId);"),
+        ("        setFlags2_Widget(sheetTitle, slidingSheetDraggable_WidgetFlag2, iTrue);  /* phone */",
+         "        setFlags2_Widget(sheetTitle, slidingSheetDraggable_WidgetFlag2, iFalse);"),
+        ("        setFlags2_Widget(closeButton, slidingSheetDraggable_WidgetFlag2, iTrue); /* phone */",
+         "        setFlags2_Widget(closeButton, slidingSheetDraggable_WidgetFlag2, iFalse);"),
+        ("        setFlags2_Widget(d->modeButtons[i], slidingSheetDraggable_WidgetFlag2, iTrue); /* phone */",
+         "        setFlags2_Widget(d->modeButtons[i], slidingSheetDraggable_WidgetFlag2, iFalse);"),
         ("    else if (isSlidingSheet_SidebarWidget_(d)) {\n        if (ev->type == SDL_EVENT_MOUSE_WHEEL) {",
          """    else if (isSlidingSheet_SidebarWidget_(d)) {
         /* Fixed handheld collection panel, not a draggable phone sheet. */

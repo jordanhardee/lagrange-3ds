@@ -15,6 +15,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include "socket-connect.h"
 
 static FILE *logfile;
 static void report(const char *fmt, ...) {
@@ -42,7 +43,7 @@ static int wait_io(int fd, short events, u64 deadline) {
         u64 now = osGetTime();
         if (now >= deadline) break;
         struct pollfd p = { .fd = fd, .events = events };
-        int rc = poll(&p, 1, (int)(deadline - now));
+        int rc = lagrange_3ds_poll_connect(&p, 1, (int)(deadline - now));
         if (rc > 0) return (p.revents & (events | POLLERR | POLLHUP)) != 0;
         if (rc == 0 || errno != EINTR) break;
     }
@@ -82,6 +83,12 @@ static int diagnose(void) {
     }
     report("DNS OK\n");
     for (struct addrinfo *a = addresses; a; a = a->ai_next) {
+        char ip[INET_ADDRSTRLEN];
+        if (a->ai_family == AF_INET &&
+            inet_ntop(AF_INET, &((struct sockaddr_in *)a->ai_addr)->sin_addr, ip, sizeof ip))
+            report("IPv4: %s\n", ip);
+    }
+    for (struct addrinfo *a = addresses; a; a = a->ai_next) {
         fd = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
         if (fd < 0) { report("socket errno=%d\n", errno); continue; }
         if (fcntl(fd, F_SETFL, O_NONBLOCK) != 0) {
@@ -89,12 +96,14 @@ static int diagnose(void) {
         }
         u64 start = osGetTime();
         rc = connect(fd, a->ai_addr, a->ai_addrlen);
-        if (rc != 0 && (errno == EINPROGRESS || errno == EWOULDBLOCK)) {
-            if (wait_io(fd, POLLOUT, start + 10000)) {
-                int err = 0; socklen_t len = sizeof err;
-                if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) == 0 && !err) rc = 0;
-                else report("TCP SO_ERROR=%d errno=%d\n", err, errno);
-            }
+        if (rc != 0 && (errno == EINPROGRESS || errno == EWOULDBLOCK || errno == EAGAIN)) {
+            struct pollfd pending = { .fd = fd, .events = POLLOUT };
+            int ready = lagrange_3ds_poll_connect(&pending, 1, 10000);
+            if (ready > 0) {
+                int err = lagrange_3ds_connect_error(fd, a->ai_addr, a->ai_addrlen, pending.revents);
+                if (!err) rc = 0;
+                else { errno = err; report("TCP completion error=%d\n", err); }
+            } else if (ready == 0) errno = ETIMEDOUT;
         }
         if (!rc) { report("TCP OK: %llu ms\n", (unsigned long long)(osGetTime()-start)); break; }
         report("TCP connect failed errno=%d\n", errno);

@@ -1654,6 +1654,7 @@ static void unfadeOverflowScrollIndicator_Widget_(iWidget *d) {
     add_Periodic(periodic_App(), d, format_CStr("overflow.fade time:%u ptr:%p",
                                                 (unsigned) SDL_GetTicks(), (void *) d));
 #ifdef __3DS__
+    if (value_Anim(&d->overflowScrollOpacity) == 1.0f) return;
     setValue_Anim(&d->overflowScrollOpacity, 1.0f, 0);
 #else
     setValue_Anim(&d->overflowScrollOpacity, 1.0f, 70);

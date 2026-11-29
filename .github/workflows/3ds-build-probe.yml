@@ -721,6 +721,26 @@ jobs:
             python3 - <<'PY'
           from pathlib import Path
           root = Path("lib/the_Foundation")
+          # Shared SOC connect completion, including both direct and proxy sockets.
+          import shutil
+          shutil.copyfile("port/3ds/socket-connect.h", root / "src/platform/posix/socket-connect.h")
+          sock = root / "src/platform/posix/socket.c"
+          source = sock.read_text()
+          def patch_socket(old, new, count=1):
+              global source
+              assert source.count(old) == count, "unexpected socket source: " + old
+              source = source.replace(old, new)
+          patch_socket("getsockopt(d->fd, SOL_SOCKET, SO_ERROR, &sockErr, &argLen);",
+                       "sockErr = lagrange_3ds_connect_error(d->fd, ai->ai_addr, ai->ai_addrlen, fds[1].revents);")
+          patch_socket("getsockopt(d->fd, SOL_SOCKET, SO_ERROR, &sockError, &argLen);",
+                       "sockError = lagrange_3ds_connect_error(d->fd, addr, addrSize, fds[1].revents);")
+          patch_socket("rc = poll(fds, iElemCount(fds), connectionTimeoutSeconds_Socket_ * 1000);",
+                       "rc = lagrange_3ds_poll_connect(fds, iElemCount(fds), connectionTimeoutSeconds_Socket_ * 1000);", 2)
+          # A failed completion must not leave rc equal to the positive poll result.
+          patch_socket("errno = sockError;\n                        iDebug", "errno = sockError;\n                        rc = -1;\n                        iDebug")
+          patch_socket("socklen_t argLen  = sizeof(int);", "")
+          patch_socket("socklen_t argLen = sizeof(int);", "")
+          sock.write_text('#include "socket-connect.h"\n' + source)
           p = root / "src/address.c"
           s = p.read_text()
           assert s.count("<ifaddrs.h>") == 1, "unexpected interface discovery include"
@@ -876,6 +896,7 @@ jobs:
           #include <netinet/in.h>
           #include <arpa/inet.h>
           #include <poll.h>
+          #include "socket-connect.h"
 
           iDefineTypeConstruction(Pipe)
 
@@ -909,11 +930,10 @@ jobs:
                   if (errno != EINPROGRESS && errno != EWOULDBLOCK && errno != EAGAIN)
                       goto fail;
                   struct pollfd pending = { .fd = writer, .events = POLLOUT };
-                  rc = poll(&pending, 1, 2000);
+                  rc = lagrange_3ds_poll_connect(&pending, 1, 2000);
                   if (rc <= 0) { if (rc == 0) errno = ETIMEDOUT; goto fail; }
-                  n = sizeof(err);
-                  if (getsockopt(writer, SOL_SOCKET, SO_ERROR, &err, &n) != 0)
-                      goto fail;
+                  err = lagrange_3ds_connect_error(writer, (struct sockaddr *)&addr,
+                                                       sizeof(addr), pending.revents);
                   if (err != 0) { errno = err; goto fail; }
               }
               n = sizeof(local);
@@ -1030,6 +1050,9 @@ jobs:
             python3 port/3ds/graphics.py app .
             python3 port/3ds/memory-render.py .
             python3 port/3ds/native-ui.py .
+            # Run deterministic host tests against the exact shared compatibility header.
+            cc -std=c11 -Wall -Wextra -Werror port/3ds/socket-connect-test.c -o /tmp/socket-connect-test
+            /tmp/socket-connect-test
             git diff -- app > port-report/lagrange-handheld-ui.patch
             # Add static transitive dependencies explicitly, without rewriting
             # desktop library names or adding unresolved host libraries.
