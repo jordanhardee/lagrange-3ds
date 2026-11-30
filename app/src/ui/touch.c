@@ -761,7 +761,11 @@ iBool processEvent_Touch(const SDL_Event *ev) {
             pushPos_Touch_(touch, pos, fingTime);
             if (delta && scrollOverflowWithIndicator_Widget(touch->affinity, delta)) {
                 extern void lagrange_3ds_debug(const char *, unsigned, unsigned, unsigned);
-                lagrange_3ds_debug("UI_STYLUS_SCROLL", (unsigned)(delta < 0), (unsigned)iAbs(delta), 0);
+                static uint32_t lastTrace;
+                if (!lastTrace || nowTime - lastTrace >= 100) {
+                    lastTrace = nowTime;
+                    lagrange_3ds_debug("UI_STYLUS_SCROLL", (unsigned)(delta < 0), (unsigned)iAbs(delta), 0);
+                }
             }
             return iTrue;
         }

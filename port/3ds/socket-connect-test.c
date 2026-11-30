@@ -23,18 +23,27 @@ static int fake_poll(struct pollfd *p,nfds_t n,int timeout) {
 #undef poll
 int main(void) {
     struct sockaddr a={0};
-    assert(!lagrange_3ds_connect_error(1,&a,sizeof a,POLLOUT));
+    assert(!lagrange_3ds_connect_error(1,&a,sizeof a,LAGRANGE_SOC_WRITE_BITS));
+    retries=0;
     so_value=-26; retry_rc=-1; retry_errno=EISCONN;
-    assert(!lagrange_3ds_connect_error(1,&a,sizeof a,POLLOUT) && retries==1);
+    assert(!lagrange_3ds_connect_error(1,&a,sizeof a,LAGRANGE_SOC_WRITE_BITS) && retries==1);
     retry_errno=EALREADY;
-    assert(lagrange_3ds_connect_error(1,&a,sizeof a,POLLOUT)==EALREADY);
+    assert(lagrange_3ds_connect_error(1,&a,sizeof a,LAGRANGE_SOC_WRITE_BITS)==EALREADY);
     retry_errno=ECONNREFUSED;
-    assert(lagrange_3ds_connect_error(1,&a,sizeof a,POLLOUT)==ECONNREFUSED);
-    assert(lagrange_3ds_connect_error(1,&a,sizeof a,POLLERR|POLLOUT)==ECONNABORTED);
+    assert(lagrange_3ds_connect_error(1,&a,sizeof a,LAGRANGE_SOC_WRITE_BITS)==ECONNREFUSED);
+    assert(lagrange_3ds_connect_error(1,&a,sizeof a,LAGRANGE_SOC_BAD_BITS|LAGRANGE_SOC_WRITE_BITS)==ECONNABORTED);
     assert(retries==3);
-    so_value=-99; assert(lagrange_3ds_connect_error(1,&a,sizeof a,POLLOUT)==EIO);
-    so_value=ECONNREFUSED; assert(lagrange_3ds_connect_error(1,&a,sizeof a,POLLOUT)==ECONNREFUSED);
-    so_rc=-1; assert(lagrange_3ds_connect_error(1,&a,sizeof a,POLLOUT)==EIO);
+    so_value=-99; assert(lagrange_3ds_connect_error(1,&a,sizeof a,LAGRANGE_SOC_WRITE_BITS)==EIO);
+    so_value=ECONNREFUSED; assert(lagrange_3ds_connect_error(1,&a,sizeof a,LAGRANGE_SOC_WRITE_BITS)==ECONNREFUSED);
+    so_rc=-1; assert(lagrange_3ds_connect_error(1,&a,sizeof a,LAGRANGE_SOC_WRITE_BITS)==EIO);
     struct pollfd p={0}; assert(lagrange_3ds_poll_connect(&p,1,250)==0 && polls==3);
+#ifdef LAGRANGE_TEST_SOC_FLAGS
+    so_rc=0; so_value=-26; retry_rc=-1; retry_errno=EISCONN;
+    assert(!lagrange_3ds_connect_error(1,&a,sizeof a,0x08));
+    assert(!lagrange_3ds_connect_error(1,&a,sizeof a,0x10));
+    assert(lagrange_3ds_connect_error(1,&a,sizeof a,0x28)==ECONNABORTED);
+    so_value=0; retry_errno=ECONNREFUSED;
+    assert(lagrange_3ds_connect_error(1,&a,sizeof a,0x08)==ECONNREFUSED);
+#endif
     return 0;
 }

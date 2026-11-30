@@ -761,6 +761,76 @@ jobs:
           patch_socket("setStatus_Socket_(d, connected_SocketStatus);\n                    startThread_Socket_(d);",
                        'setStatus_Socket_(d, connected_SocketStatus);\n                    lagrange_3ds_debug("NET_TCP_OK", 0, 0, 0);\n                    startThread_Socket_(d);')
           patch_socket("if (sockError) {", 'lagrange_3ds_debug("NET_CONNECT_RESULT", (unsigned)sockError, (unsigned)fds[1].revents, 0);\n                    if (sockError) {')
+          # Native SOC uses one IPC session; indefinite poll blocks other
+          # network threads (libctru #601). Replace TCP wake pairs with bounded
+          # polling and check the actual connection/mode state instead.
+          import re
+          patch_socket("d->stopConnect = new_Pipe(); /* used for aborting poll() on user action */", "d->stopConnect = NULL; /* cancellation uses socket status */")
+          patch_socket("    init_Pipe(&d->wakeup);", "    /* no TCP loopback wake pair on physical SOC */")
+          patch_socket("    deinit_Pipe(&d->wakeup);", "    /* no wake pair to destroy */")
+          patch_socket("    writeByte_Pipe(&d->wakeup, 1); // poll() will exit", "    /* bounded poll observes stop mode */")
+          patch_socket("        if (d->thread) {\n            writeByte_Pipe(&d->thread->wakeup, 0); // wake up the I/O thread\n        }", "")
+          patch_socket("        delete_Pipe(d->socket->stopConnect);", "        if (d->socket->stopConnect) delete_Pipe(d->socket->stopConnect);")
+          patch_socket("    delete_Pipe(d->stopConnect);", "    if (d->stopConnect) delete_Pipe(d->stopConnect);")
+          start = source.index("    if (output_Pipe(&d->wakeup) < 0) {")
+          end = source.index("        /* Check for incoming data. */", start)
+          source = source[:start] + """    while (value_Atomic(&d->mode) == run_SocketThreadMode) {
+                  /* No infinite SOC request, and no loopback descriptors. */
+                  struct pollfd pending = { .fd = d->socket->fd, .events = POLLIN };
+                  const int wait = bytesToSend_Socket(d->socket) > 0 ? 0 : 50;
+                  const int ready = poll(&pending, 1, wait);
+                  if (value_Atomic(&d->mode) != run_SocketThreadMode) break;
+                  if (ready < 0) {
+                      if (errno == EINTR) continue;
+                      const int error = errno;
+                      lagrange_3ds_debug("NET_IO_POLL_ERROR", (unsigned)error, 0, 0);
+                      shutdown_Socket_(d->socket);
+                      return error;
+                  }
+                  const iBool isReadable = ready > 0 && (pending.revents & POLLIN);
+                  const iBool isFailed = ready > 0 && (pending.revents & POLLNVAL);
+          """ + source[end:]
+          # Preserve explicit cancellation even when no wake socket exists.
+          # Use a single native socket poll with a short bounded wait and
+          # check status before and after each call, including timeout.
+          start = source.index("static iThreadResult connectViaProxy_Socket_(")
+          source = source[:start] + """static int waitConnect_3ds_(iSocket *d, struct pollfd *pending) {
+              const int limit = connectionTimeoutSeconds_Socket_ * 1000;
+              for (int elapsed = 0; elapsed < limit; elapsed += 50) {
+                  if (status_Socket(d) != connecting_SocketStatus) {
+                      errno = ECONNABORTED;
+                      return -1;
+                  }
+                  const int rc = lagrange_3ds_poll_connect(pending, 1, 50);
+                  if (status_Socket(d) != connecting_SocketStatus) {
+                      errno = ECONNABORTED;
+                      return -1;
+                  }
+                  if (rc != 0) return rc;
+              }
+              errno = ETIMEDOUT;
+              return 0;
+          }
+
+          """ + source[start:]
+          # Both connect paths currently have the same two-element poll
+          # setup, but differing indentation and cleanup.
+          pattern = r'iAssert\(d->stopConnect != NULL\);\n\s*struct pollfd fds\[2\] = \{\n\s*\{ \.fd = output_Pipe\(d->stopConnect\), \.events = POLLIN \},\n\s*\{ \.fd = d->fd, \.events = POLLOUT \},\n\s*\};\n\s*rc = lagrange_3ds_poll_connect\(fds, iElemCount\(fds\), connectionTimeoutSeconds_Socket_ \* 1000\);'
+          source, count = re.subn(pattern, 'struct pollfd pending = { .fd = d->fd, .events = POLLOUT };\n                rc = waitConnect_3ds_(d, &pending);', source)
+          assert count == 2, count
+          # The original cancellation branches are retained, now based on
+          # status instead of a potentially misreported pipe poll event.
+          patch_socket("if (fds[0].revents & POLLIN) {", "if (status_Socket(d) != connecting_SocketStatus) {", 2)
+          patch_socket("fds[1].revents", "pending.revents", 3)
+          # A cancelled connect may not continue to the next address.
+          patch_socket("for (struct addrinfo *ai = proxyInfo; ai && rc != 0; ai = ai->ai_next) {", "for (struct addrinfo *ai = proxyInfo; ai && rc != 0 && status_Socket(d) == connecting_SocketStatus; ai = ai->ai_next) {")
+          patch_socket("for (int proto = 0; rc && proto < 2; proto++) {", "for (int proto = 0; rc && proto < 2 && status_Socket(d) == connecting_SocketStatus; proto++) {")
+          patch_socket("rc && indexInFamily < count_Address(d->address)", "rc && status_Socket(d) == connecting_SocketStatus && indexInFamily < count_Address(d->address)")
+          # Preserve cancellation/error errno, not a fabricated timeout.
+          patch_socket("errno = ETIMEDOUT;\n            }\n        }\n    }\n    freeaddrinfo(proxyInfo);", "if (errno == 0) errno = ETIMEDOUT;\n            }\n        }\n    }\n    freeaddrinfo(proxyInfo);")
+          patch_socket("errno = ETIMEDOUT;\n                }\n            }\n            lock_Mutex(&d->mutex);", "if (errno == 0) errno = ETIMEDOUT;\n                }\n            }\n            lock_Mutex(&d->mutex);")
+          # A connection already completed synchronously need not poll again.
+          patch_socket("rc = waitConnect_3ds_(d, &pending);", "if (rc == 0) { pending.revents = LAGRANGE_SOC_WRITE_BITS; rc = 1; }\n                else rc = waitConnect_3ds_(d, &pending);", 2)
           sock.write_text('#include "socket-connect.h"\nextern void lagrange_3ds_debug(const char *, unsigned, unsigned, unsigned);\n' + source)
           p = root / "src/address.c"
           s = p.read_text()
@@ -1080,6 +1150,8 @@ jobs:
             # Run deterministic host tests against the exact shared compatibility header.
             cc -std=c11 -Wall -Wextra -Werror port/3ds/socket-connect-test.c -o /tmp/socket-connect-test
             /tmp/socket-connect-test
+            cc -std=c11 -Wall -Wextra -Werror -DLAGRANGE_TEST_SOC_FLAGS port/3ds/socket-connect-test.c -o /tmp/socket-connect-native-test
+            /tmp/socket-connect-native-test
             git diff -- app > port-report/lagrange-handheld-ui.patch
             # Add static transitive dependencies explicitly, without rewriting
             # desktop library names or adding unresolved host libraries.
