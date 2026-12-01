@@ -163,6 +163,12 @@ static iBool isSubmenuItem_LabelWidget_(const iLabelWidget *d) {
 
 static void trigger_LabelWidget_(const iLabelWidget *d) {
     const iWidget *w = constAs_Widget(d);
+#ifdef __3DS__
+    if (!isDisabled_Widget(w) && !isEmpty_String(&d->command)) {
+        extern void lagrange_3ds_click(void);
+        lagrange_3ds_click();
+    }
+#endif
     if ((isTerminal_Platform() || isHandheld_Platform()) && isSubmenuItem_LabelWidget_(d)) {
         postCommand_Widget(w, "submenu.open");
         return;
@@ -272,7 +278,13 @@ static iBool processEvent_LabelWidget_(iLabelWidget *d, const SDL_Event *ev) {
 #endif
         if (isSubmenuItem_LabelWidget_(d) && ev->type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
                 contains_Widget(w, init_I2(ev->button.x, ev->button.y))) {
-            /* Submenus are triggered by hovering over the item. Clicking down nothing. */
+            /* Actual submenu activation is also a button press. */
+#ifdef __3DS__
+            if (!isDisabled_Widget(w)) {
+                extern void lagrange_3ds_click(void);
+                lagrange_3ds_click();
+            }
+#endif
             postCommand_Widget(d, "submenu.open");
             return iTrue;
         }

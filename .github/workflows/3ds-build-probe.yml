@@ -1165,7 +1165,8 @@ jobs:
               find_package(BZip2 REQUIRED)
               target_link_libraries(app PUBLIC PNG::PNG BZip2::BZip2)
               target_sources(app PRIVATE "${CMAKE_SOURCE_DIR}/port/3ds/pthread-tls.c"
-                                         "${CMAKE_SOURCE_DIR}/port/3ds/gpu-present.c")
+                                         "${CMAKE_SOURCE_DIR}/port/3ds/gpu-present.c"
+                                         "${CMAKE_SOURCE_DIR}/port/3ds/ui-click.c")
               target_link_libraries(app PRIVATE citro2d citro3d ctru)
               target_link_options(app PRIVATE
                   -Wl,--wrap=threadCreate -Wl,--wrap=threadExit

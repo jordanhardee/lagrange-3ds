@@ -209,8 +209,16 @@ static void visualOffsetAnimation_Widget_(void *ptr) {
     }
 }
 
+#ifdef __3DS__
+static iBool isCachedMenu_3ds_(const iWidget *d);
+#endif
 static void animateOverflowScrollOpacity_Widget_(void *ptr) {
     iWidget *d = ptr;
+#ifdef __3DS__
+    /* The scrollbar is drawn after the cached contents. */
+    if (isCachedMenu_3ds_(d)) postRefresh_Window(window_Widget(d));
+    else
+#endif
     refresh_Widget(d);
     if (!isFinished_Anim(&d->overflowScrollOpacity)) {
         addTickerRoot_App(animateOverflowScrollOpacity_Widget_, d->root, ptr);
@@ -1603,6 +1611,14 @@ static iBool isOverflowScrollPossible_Widget_(const iWidget *d, int delta) {
     return bottom_Rect(bounds) > yBottom;
 }
 
+#ifdef __3DS__
+static iBool isCachedMenu_3ds_(const iWidget *d) {
+    return d->drawBuf && class_Widget(d) == &Class_Widget &&
+           (d->flags & keepOnTop_WidgetFlag) && (d->flags & overflowScrollable_WidgetFlag) &&
+           d->bgColor >= 0 && !(d->flags & noBackground_WidgetFlag);
+}
+#endif
+
 iBool scrollOverflow_Widget(iWidget *d, int delta) {
     if (!isOverflowScrollPossible_Widget_(d, delta)) {
         return iFalse;
@@ -1626,6 +1642,13 @@ iBool scrollOverflow_Widget(iWidget *d, int delta) {
     const iInt2 newPos = windowToInner_Widget(d->parent, bounds.pos);
     if (!isEqual_I2(newPos, d->rect.pos)) {
         d->rect.pos = newPos;
+#ifdef __3DS__
+        if (isCachedMenu_3ds_(d)) {
+            /* A translation cannot change cached menu pixels. */
+            postRefresh_Window(window_Widget(d));
+        }
+        else
+#endif
         refresh_Widget(d);
     }
     return height_Rect(bounds) > height_Rect(winRect);
@@ -2532,11 +2555,34 @@ void drawClipped_Widget(const iWidget *d, iRect clipRect /* may be empty */) {
         const iRect bounds = bounds_Widget(d);
         iPaint p;
         init_Paint(&p);
-        setClip_Paint(&p, isEmpty_Rect(clipRect) ? rect_Root(d->root) : clipRect);
+        iRect clip = isEmpty_Rect(clipRect) ? rect_Root(d->root) : clipRect;
+#ifdef __3DS__
+        if (isCachedMenu_3ds_(d)) clip = intersect_Rect(clip, overflowVisibleRect_Widget_(d));
+#endif
+        setClip_Paint(&p, clip);
         /* Contents are premultiplied, so color is modulated as well. */
         const uint8_t mod = (uint8_t) (255 * opacity + 0.5f);
         SDL_SetTextureColorMod(d->drawBuf->texture, mod, mod, mod);
         SDL_SetTextureAlphaMod(d->drawBuf->texture, mod);
+#ifdef __3DS__
+        if (isCachedMenu_3ds_(d)) {
+            /* Copy only visible opaque pixels, no alpha blending or scaling.
+               Preserve the normal path for transparent/animated widgets. */
+            iRect dst = intersect_Rect(bounds, clip);
+            if (!isEmpty_Rect(dst)) {
+                SDL_Renderer *renderer = renderer_Window(get_Window());
+                SDL_BlendMode oldBlend;
+                SDL_GetTextureBlendMode(d->drawBuf->texture, &oldBlend);
+                if (mod == 255) SDL_SetTextureBlendMode(d->drawBuf->texture, SDL_BLENDMODE_NONE);
+                SDL_FRect src = { dst.pos.x-bounds.pos.x, dst.pos.y-bounds.pos.y,
+                                  dst.size.x, dst.size.y };
+                SDL_FRect dest = { dst.pos.x, dst.pos.y, dst.size.x, dst.size.y };
+                SDL_RenderTexture(renderer, d->drawBuf->texture, &src, &dest);
+                SDL_SetTextureBlendMode(d->drawBuf->texture, oldBlend);
+            }
+        }
+        else
+#endif
         SDL_RenderTexture(renderer_Window(get_Window()), d->drawBuf->texture, NULL,
                        &(SDL_FRect){ bounds.pos.x, bounds.pos.y,
                                     d->drawBuf->size.x, d->drawBuf->size.y });

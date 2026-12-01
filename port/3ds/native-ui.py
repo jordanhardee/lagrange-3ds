@@ -6,6 +6,10 @@ from runtime import edit
 
 def app(root):
     edit(root / "app/src/main.c", [
+        ('    lagrange_3ds_debug("SDL_INIT_OK", 0, 0, 0);',
+         '    lagrange_3ds_debug("SDL_INIT_OK", 0, 0, 0);\n    extern void lagrange_3ds_click_init(void);\n    lagrange_3ds_click_init();'),
+        ('    lagrange_3ds_debug("APP_RETURN_SDL_QUIT_BEGIN", 0, 0, 0);',
+         '    lagrange_3ds_debug("APP_RETURN_SDL_QUIT_BEGIN", 0, 0, 0);\n    extern void lagrange_3ds_click_exit(void);\n    lagrange_3ds_click_exit();'),
         ("static bool debugEnabled_3ds_;",
          "static bool debugEnabled_3ds_;\nstatic FILE *debugFile_3ds_;"),
         ('        FILE *file = fopen(DEBUG_PATH_3DS, "a");',
@@ -150,9 +154,10 @@ iRect safeRect_Root(const iRoot *d) {"""),
          """    /* Long menus start at the touch viewport's top and use the existing
        overflow scroller. Short menus are anchored to the bottom edge. */
     d->overflowTopMargin = 0;
-    /* An offscreen texture of the entire long menu is invalidated on every
-       scroll and wastes CPU rasterization and heap on old 3DS. */
-    setDrawBufferEnabled_Widget(d, height_Widget(d) <= height_Rect(rootRect));
+    /* Cache moderate menus (at most 1 MiB). Scrolling translates the
+       existing cache instead of rasterizing its text again. Bigger menus
+       retain the visible-row fallback. */
+    setDrawBufferEnabled_Widget(d, (uint64_t)width_Widget(d) * height_Widget(d) * 4u <= 1024u * 1024u);
     setFlags_Widget(d, focusRoot_WidgetFlag | overflowScrollable_WidgetFlag, iTrue);
     d->rect.pos = windowToLocal_Widget(d, init_I2(rootRect.pos.x,
         iMax(top_Rect(rootRect), bottom_Rect(rootRect) - height_Widget(d))));
