@@ -207,6 +207,13 @@ void updateMetrics_InputWidget_(iInputWidget *d) {
     invalidateBuffered_InputWidget_(d);
     d->inFlags |= needUpdateBuffer_InputWidgetFlag;
     if (height_Rect(w->rect) != oldHeight) {
+#ifdef __3DS__
+        if (!cmp_String(id_Widget(w), "url")) {
+            extern void lagrange_3ds_debug(const char *, unsigned, unsigned, unsigned);
+            lagrange_3ds_debug("UI_URL_WRAP", (unsigned)size_Range(&d->visWrapLines),
+                               (unsigned)height_Rect(w->rect), (unsigned)width_Widget(w));
+        }
+#endif
         notify_Widget(d, "input.resized arg:%d", w->root->pendingArrange + 1);
         updateTextInputRect_InputWidget_(d);
         if (height_Rect(w->rect) > oldHeight && isFocused_Widget(w)) {

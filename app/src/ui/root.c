@@ -2202,11 +2202,21 @@ void createUserInterface_Root(iRoot *d) {
             setFlags_Widget(url, resizeHeightOfChildren_WidgetFlag, iTrue);
             setSelectAllOnFocus_InputWidget(url, iTrue);
             setId_Widget(as_Widget(url), "url");
+#ifdef __3DS__
+            /* Grow into the lower panel, preserving the permanent bottom
+               toolbar and the fixed upper document screen. */
+            setLineLimits_InputWidget(url, 1, 5);
+#else
             setLineLimits_InputWidget(url, 1, 1); /* just one line while not focused */
+#endif
             setLineBreaksEnabled_InputWidget(url, iFalse);
             setUrlContent_InputWidget(url, iTrue);
             setNotifyEdits_InputWidget(url, iTrue);
+#ifdef __3DS__
+            setOmitDefaultSchemeIfNarrow_InputWidget(url, iFalse);
+#else
             setOmitDefaultSchemeIfNarrow_InputWidget(url, iTrue);
+#endif
             setTextCStr_InputWidget(url, "gemini://");
             addChildFlags_Widget(navBar, iClob(url), 0);
             const int64_t embedFlags =

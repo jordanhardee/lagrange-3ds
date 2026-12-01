@@ -70,7 +70,7 @@ class Capsule(socketserver.BaseRequestHandler):
                     request += block
                 url = request.decode("utf-8").strip()
                 path = urlsplit(url).path
-                if path == "/start":
+                if path == "/start" or path.startswith("/start/"):
                     body = "# PORT ACCEPTANCE ALPHA\n\n=> /second Open the second page\n\n"
                     body += "\n".join(f"Paragraph {i:02d}: Circle Pad scrolling fixture." for i in range(1, 80))
                 elif path == "/second":
@@ -477,12 +477,18 @@ def session(server, rotated):
         else:
             current = "keyboard_submit"
             box = open_keyboard(top, bottom, "03-keyboard-open")
-            type_address(box, BASE + "/start", "03-keyboard-address")
-            finish_keyboard(box, top, main_window, True, BASE + "/start")
+            start_path = ("/start/long-address-that-wraps-across-multiple-lines-on-the-nintendo-3ds"
+                          if scenario == "scroll" else "/start")
+            type_address(box, BASE + start_path, "03-keyboard-address")
+            finish_keyboard(box, top, main_window, True, BASE + start_path)
             record(current, "pass", "Address submitted through the native software keyboard")
 
             current = "gemini_tls"
-            wait_for(lambda: requested("/start"), "Fixture received no successful /start Gemini request", 25)
+            wait_for(lambda: requested(start_path), "Fixture received no successful start Gemini request", 25)
+            if scenario == "scroll":
+                wait_for(lambda: any(guest_count(f"UI_URL_WRAP {n} ") for n in range(2, 6)),
+                         "Long address did not expand within the lower viewport", 10)
+                record("url_wrap", "pass", "Long Gemini URL submitted intact; address bar expanded to multiple lines")
             record(current, "pass", "Runner-local TLS server received exact URL and sent status 20")
 
             current = "page_render"

@@ -172,6 +172,15 @@ void updateVisible_InputWidget_(iInputWidget *d) {
     }
     d->visWrapLines.start += delta;
     d->visWrapLines.end   += delta;
+#ifdef __3DS__
+    if (!isFocused_Widget(d) && (d->inFlags & isUrl_InputWidgetFlag)) {
+        /* Always show the origin first, even when the URL is longer than
+           the bounded viewport. Keep the complete underlying text. */
+        d->visWrapLines.start = 0;
+        d->visWrapLines.end = visWraps;
+        return;
+    }
+#endif
     if (!isFocused_Widget(d) && d->maxWrapLines == 1) {
         d->visWrapLines.start = 0;
         d->visWrapLines.end = 1;
