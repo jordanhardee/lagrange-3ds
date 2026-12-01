@@ -234,6 +234,16 @@ void draw_VisBuf(const iVisBuf *d, const iInt2 topLeft, const iRangei yClipBound
             continue; /* Outside the clipping area. */
 #endif
         }
+#if defined(__3DS__) && !defined(DEBUG_SCALE)
+        /* Do not submit the invisible part of a document texture to the
+           software renderer. Retain the exact 1:1 pixel mapping. */
+        const float cropTop = iMax(0.0f, (float)yClipBounds.start - dst.y);
+        const float cropBottom = iMin(dst.h, (float)yClipBounds.end - dst.y);
+        if (cropBottom <= cropTop || !buf->texture) continue;
+        SDL_FRect src = { 0, cropTop, dst.w, cropBottom - cropTop };
+        dst.y += cropTop;
+        dst.h = src.h;
+#endif
         dst.x += origin_Paint.x;
         dst.y += origin_Paint.y;
 #if defined (DEBUG_SCALE)
@@ -244,7 +254,11 @@ void draw_VisBuf(const iVisBuf *d, const iInt2 topLeft, const iRangei yClipBound
         dst.x += get_Window()->root->rect.size.x / 4;
         dst.y += get_Window()->root->rect.size.y / 4;
 #endif
+#if defined(__3DS__) && !defined(DEBUG_SCALE)
+        SDL_RenderTexture(render, buf->texture, &src, &dst);
+#else
         SDL_RenderTexture(render, buf->texture, NULL, &dst);
+#endif
 #if defined (DEBUG_SCALE)
         SDL_SetRenderDrawColor(render, 0, 0, 255, 255);
         SDL_RenderRect(render, &dst);

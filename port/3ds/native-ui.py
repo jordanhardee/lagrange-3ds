@@ -144,7 +144,9 @@ iRect safeRect_Root(const iRoot *d) {"""),
     edit(root / "app/src/ui/menu.c", [
         ('#include "menu.h"', '#include "menu.h"\nextern void lagrange_3ds_debug(const char *, unsigned, unsigned, unsigned);'),
         ("        notify_Widget(d, \"menu.closed\");",
-         """        lagrange_3ds_debug("UI_MENU_CLOSED", 0, 0, 0);
+         """        /* A closed menu should not retain a large hidden texture. */
+        setDrawBufferEnabled_Widget(d, iFalse);
+        lagrange_3ds_debug("UI_MENU_CLOSED", 0, 0, 0);
         notify_Widget(d, "menu.closed");"""),
         ("    const iRect rootRect        = rect_Root(d->root);",
          "    const iRect rootRect        = panelRect_3ds_Root(d->root);"),

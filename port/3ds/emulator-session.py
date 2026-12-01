@@ -342,6 +342,13 @@ def session(server, rotated):
                 menu = wait_for(menu_visible, "Touch did not open bottom menu after retry", 10)
             if difference(initial.crop(top), menu.crop(top)) > 0.025:
                 raise AssertionError("Menu obscured upper document")
+            wait_for(lambda: guest_count("UI_CLICK_ACTIVATED") > 0,
+                     "GUI button did not invoke click feedback", 5)
+            # Audio availability is platform-dependent (DSP firmware on
+            # physical hardware); do not mistake a queued sample for sound.
+            if guest_count("UI_CLICK_AUDIO_READY"):
+                wait_for(lambda: guest_count("UI_CLICK_QUEUED") > 0,
+                         "Ready click stream did not queue the activation sample", 5)
             # Actual touchscreen gesture, not a controller substitute.
             stylus_moved = guest_count("UI_STYLUS_SCROLL")
             closed_before_drag = guest_count("UI_MENU_CLOSED")

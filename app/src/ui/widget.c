@@ -2571,9 +2571,11 @@ void drawClipped_Widget(const iWidget *d, iRect clipRect /* may be empty */) {
             iRect dst = intersect_Rect(bounds, clip);
             if (!isEmpty_Rect(dst)) {
                 SDL_Renderer *renderer = renderer_Window(get_Window());
-                SDL_BlendMode oldBlend;
+                SDL_BlendMode oldBlend = SDL_BLENDMODE_BLEND_PREMULTIPLIED;
                 SDL_GetTextureBlendMode(d->drawBuf->texture, &oldBlend);
-                if (mod == 255) SDL_SetTextureBlendMode(d->drawBuf->texture, SDL_BLENDMODE_NONE);
+                int radius = 0;
+                if (mod == 255 && !roundCorners_Widget(d, &radius))
+                    SDL_SetTextureBlendMode(d->drawBuf->texture, SDL_BLENDMODE_NONE);
                 SDL_FRect src = { dst.pos.x-bounds.pos.x, dst.pos.y-bounds.pos.y,
                                   dst.size.x, dst.size.y };
                 SDL_FRect dest = { dst.pos.x, dst.pos.y, dst.size.x, dst.size.y };

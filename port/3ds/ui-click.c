@@ -7,7 +7,7 @@ extern void lagrange_3ds_debug(const char *, unsigned, unsigned, unsigned);
 enum { clickRate = 22050, clickSamples = 484 };
 static SDL_AudioStream *clickStream;
 static int16_t clickPcm[clickSamples];
-static bool audioInitialized, traced;
+static bool audioInitialized, traced, activationTraced;
 void lagrange_3ds_click_init(void) {
     if (audioInitialized) return;
     audioInitialized = SDL_InitSubSystem(SDL_INIT_AUDIO);
@@ -38,6 +38,10 @@ void lagrange_3ds_click_init(void) {
     lagrange_3ds_debug("UI_CLICK_AUDIO_READY", clickRate, clickSamples, 0);
 }
 void lagrange_3ds_click(void) {
+    if (!activationTraced) {
+        activationTraced = true;
+        lagrange_3ds_debug("UI_CLICK_ACTIVATED", 0, 0, 0);
+    }
     /* Never queue a long train of old clicks or wait for audio to finish. */
     if (!clickStream || SDL_GetAudioStreamQueued(clickStream) >= (int)sizeof clickPcm) return;
     if (SDL_PutAudioStreamData(clickStream, clickPcm, sizeof clickPcm) && !traced) {
