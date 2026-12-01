@@ -837,10 +837,17 @@ static void iterate_App_(void *app) {
     }
 #endif"""),
         ("    processEvents_App(waitForNewEvents_AppEventMode);\n    endPhase_FrameTiming(events_FramePhase);",
-         """    processEvents_App(waitForNewEvents_AppEventMode);
+         """#ifdef __3DS__
+    const Uint64 idleBefore = idleWaitMs_3ds_;
+#endif
+    processEvents_App(waitForNewEvents_AppEventMode);
 #ifdef __3DS__
     const Uint64 t1 = SDL_GetTicks();
+    const Uint64 idleMs = idleWaitMs_3ds_ - idleBefore;
     if (sample) lagrange_3ds_debug("EVENTS_END ms", (unsigned)(t1 - t0), 0, 0);
+    if (sample || t1 - t0 > idleMs + 100)
+        lagrange_3ds_debug("EVENTS_WORK idle/active", (unsigned)idleMs,
+                           (unsigned)(t1 - t0 - idleMs), 0);
 #endif
     endPhase_FrameTiming(events_FramePhase);"""),
         ("    refresh_App();\n    endPhase_FrameTiming(draw_FramePhase);",
@@ -850,7 +857,9 @@ static void iterate_App_(void *app) {
 #endif
     refresh_App();
 #ifdef __3DS__
-    if (sample) lagrange_3ds_debug("DRAW_END ms", (unsigned)(SDL_GetTicks() - t2), 0, 0);
+    const Uint64 drawMs = SDL_GetTicks() - t2;
+    if (sample || drawMs >= 250)
+        lagrange_3ds_debug("DRAW_END ms", (unsigned)drawMs, 0, 0);
 #endif
     endPhase_FrameTiming(draw_FramePhase);"""),
     ])

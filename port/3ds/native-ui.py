@@ -364,9 +364,18 @@ static void swipeVertically"""),
          "else if (ev->type == SDL_EVENT_MOUSE_WHEEL && isScrollableWithWheel_DocumentWidget_(d, &ev->wheel)) {"),
         ("    d->view->hoverLink = d->view->hoverKeyLink = selected;",
          """    d->flags &= ~noHoverWhileScrolling_DocumentWidgetFlag;
+    if (d->view->hoverKeyLink) {
+        invalidateLink_DocumentView(d->view, d->view->hoverKeyLink->linkId);
+    }
     d->view->hoverLink = d->view->hoverKeyLink = selected;
+    if (selected) invalidateLink_DocumentView(d->view, selected->linkId);
     lagrange_3ds_debug("PAD_LINK_SELECT", selected != NULL,
-                       (unsigned)size_PtrArray(&d->view->visibleLinks), direction > 0);"""),
+                       (unsigned)size_PtrArray(&d->view->visibleLinks), direction > 0);
+    lagrange_3ds_debug("PAD_LINK_INDEX", selected ? selected->linkId : 0, 0, 0);"""),
+    ])
+    edit(root / "app/src/ui/documentwidget.c", [
+        ("    updateHoverLinkInfo_DocumentView(d->view);\n    invalidateVisibleLinks_DocumentView(d->view);\n    refresh_Widget(d);",
+         "    updateHoverLinkInfo_DocumentView(d->view);\n    refresh_Widget(d);"),
     ])
     edit(root / "app/src/ui/inputwidget.c", [
         ("        if (size_String(initial) >= 1024) return iTrue;",
@@ -547,7 +556,13 @@ static void ticker_Gamepad_(void *context) {"""),
         if (event->gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY) {
             const float n = event->gaxis.value / (float)SDL_JOYSTICK_AXIS_MAX;
             const float previous = d->scrollSpeed;
-            d->scrollSpeed = fabsf(n) < 0.15f ? 0 : n * fabsf(n);
+            /* Hysteresis avoids repeatedly stopping at the deadzone;
+               a linear/quadratic blend makes shallow deflections useful. */
+            const float magnitude = fabsf(n);
+            const float deadzone = previous == 0 ? 0.19f : 0.13f;
+            const float normalized = iClamp((magnitude - deadzone) / (1.0f - deadzone), 0.0f, 1.0f);
+            d->scrollSpeed = magnitude <= deadzone ? 0 :
+                (n < 0 ? -1.0f : 1.0f) * (0.22f + 0.78f * normalized * normalized);
             const iBool began = d->scrollSpeed != 0 &&
                                 (previous == 0 || (previous > 0) != (d->scrollSpeed > 0));
             if ((previous == 0) != (d->scrollSpeed == 0) || began)
@@ -556,7 +571,7 @@ static void ticker_Gamepad_(void *context) {"""),
             if (began) {
                 /* A queued deflect + release can be drained before the first ticker.
                    Apply one bounded proportional step now; repeat only while held. */
-                const int first = iMax(1, (int)(fabsf(d->scrollSpeed) * 42.0f));
+                const int first = iMax(8, (int)(fabsf(d->scrollSpeed) * 42.0f));
                 scrollDelta_3ds_(d, d->scrollSpeed > 0 ? first : -first);
                 lagrange_3ds_debug("PAD_SCROLL_FIRST", first, n > 0, 0);
                 d->scrollAccum = 0;
